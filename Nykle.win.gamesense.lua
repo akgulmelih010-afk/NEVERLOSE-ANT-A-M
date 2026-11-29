@@ -186,7 +186,7 @@ local function nykle_main()
 
 local SCRIPT = "Nykle.win"
 -- Her guncellemede artar; yuklenince konsola yazilir ki hangi surumun calistigi belli olsun.
-local VERSION = "1.0.104"
+local VERSION = "1.0.105"
 -- V1.0.41 (istek): log dosyasi her yeni surumde sifirdan baslar; dosyada bu surumun yukleme satiri yoksa eski
 -- oturumlar atilir (karisik olmasin).
 -- V1.0.55: hangi surumun dosyasi oldugu veritabaninda da tutulur (uzun bir oturumda yukleme satiri 1 MB / 13000 satir
@@ -1752,8 +1752,12 @@ menu.dt_pair        = grp.resolver:switch("  » DT pair counts as lethal (body x
 menu.fake_body      = grp.resolver:switch("Snipers: lethal body on fake records", true)
 -- V1.0.67: varsayilan ACIK, izlenmeyen grupta (bkz. apply_body_aim ext_md).
 menu.ext_body       = grp.protect_raw:switch("Body vs extended/roll (all head angles missed)", true)
--- V1.0.79: kafa payi <= %35 (12+ sniper atisi, hafizada) olan rakibe sniper ile govde; izlenmeyen grup, varsayilan ACIK.
-menu.hider_body     = grp.protect_raw:switch("Body vs head hiders (head share <= 35% over 12+ shots)", true)
+-- V1.0.79: kafa payi <= %35 (12+ sniper atisi, hafizada) olan rakibe sniper ile govde; izlenmeyen grup.
+-- V1.0.105: varsayilan KAPALI (kayitli config'te acik kaldiysa ilk config yuklemesinde bir kez kapatilir,
+-- nykle_win_gs_hider105). Kapali kolda can basina kill 0.48 -> 0.58 (90 / 91 can, z +1.7); ayni isi yapan ext_body
+-- kapatilinca kill ikiye katlanmisti (z +2.6); 7 logda oldurmeyen isabetten sonraki 2 sn'de olum %57. Uc bulgu ayni
+-- yonde: oldurmeyen govde atisi surgu boyunca seni acikta birakiyor. Acarsan eski davranis.
+menu.hider_body     = grp.protect_raw:switch("Body vs head hiders (head share <= 35% over 12+ shots)", false)
 -- V1.0.75: varsayilan ACIK (bkz. apply_resolver).
 -- V1.0.78: varsayilan ACIK (bkz. apply_exploit, current.air_lc).
 -- V1.0.80: DT durumlarinda (havada teleport acikken) DT havada kapanmaz, sarj inis teleportuna (current.air_dt); etiket
@@ -12854,8 +12858,6 @@ K.xp.init = function()
             name = "havada gorulunce egil (havada yenen isabetin %70'i kafa)" },
         { id = "ext_off", lane = "atis", kind = "kps", min = 30, set = { ext_body = false },
             name = "extended / roll rakibe govde kurali kapali (ozellik denetimi)" },
-        { id = "hider_off", lane = "atis2", kind = "kps", min = 30, set = { hider_body = false },
-            name = "kafa saklayana govde kurali kapali (ozellik denetimi)" },
         -- V1.0.96 (internet arastirmasi: 154 paylasilmis GameSense lua ayari ve acik kaynak AA lua'lari, ornegin
         -- luasense). V1.0.94 logunda rakiplerin sana attigi mermilerin %77'si isabet; Peek'te %84, Peek'te defensive
         -- acikken de %84 / kapaliyken %80: Peek'teki defensive hicbir sey gizlemiyor, cunku Peek'te gizli aci kapali
@@ -12881,24 +12883,15 @@ K.xp.init = function()
         -- can basina kill belirgin artarsa kabul edilir.
         { id = "retreat3", lane = "hareket", kind = "kpl", min = 40, cap = 3, set = { auto_retreat = true },
             name = "scout / AWP atisindan sonra son guvenli noktaya kos (surgu bitene kadar, ayakta)" },
-        -- Hava: K/D 0.26 (yerde 1.11); havadaki olumlerin cogunda silah hazirdi (jump scout).
-        -- V1.0.104: fair kaldirildi (jump_block, body70, duel_hc70, unsafe_head): bunlar senin girdini ya da kuralini
-        -- degistiriyor; fark cikmazsa (z < 1) eski ayar kalir. Onceden "ornek dolunca iyi taraf" (z >= 0) idi, yani
-        -- etkisiz bir ozelligin yari yariya kalici olma ihtimali vardi.
-        { id = "jump_block", lane = "hava", kind = "kpl", min = 40, cap = 2,
-            set = { no_jump_seen = true, no_jump_all = true },
-            name = "gorulurken / gorulmek uzereyken ziplama yok (jump scout dahil)" },
-        -- V1.0.100 (kullanici onayi: "evet"): 4 logda rakip 0.4 sn'den uzun vurulabilirken ates etmedigin 102 anin 81'inde
-        -- sebep Min. damage 100 (kafa kapali, govde oldurmuyor). Hazir secenek: biri kafani goruyorken hedefin kafasi
-        -- olduremiyor ama gogsu 70+ aliyorsa Min. damage gecici 70. MD 100 kuralinin tek deneyle olculen istisnasi;
-        -- can basina kill ile, kotu cikarsa kapanir (bekci erken keser).
-        { id = "body70", lane = "atis", kind = "kpl", min = 40, cap = 2, set = { exposed_body = true },
-            name = "biri seni goruyorken govde 70+ ise Min. damage gecici 70 (MD 100 istisnasi)" },
-        -- V1.0.102 (istek: "erken sikmam lazim"): 5 logda hedef vurulabilir olduktan sonra atisa kadar medyan 0.17 sn,
-        -- ortalama 0.31; atislarin %54'u 0.15 sn'den sonra. Olumlerin %26'sinda rakip seni gordukten 0.2 sn icinde sikti.
-        -- Seni goren biri varken scout tabani 90 yerine 70: aimbot durmayi daha az bekler. Can basina kill ile.
-        { id = "duel_hc70", lane = "koruma", kind = "kpl", min = 40, cap = 2, set = { duel_hc = 70 },
-            name = "seni goren biri varken scout hit chance tabani 70 (simdi 90): daha erken atis" },
+        -- V1.0.105: dort aday veriyle (z esigi beklenmeden) listeden cikarildi. Bunlar B kolunda oyunu kotulestiriyordu;
+        -- ayni anda calistiklari icin canlarin cogunda en az biri acikti (son 3 log, 62 can: dordunden 0-1'i acikken
+        -- K/D 1.62, 2'si acikken 0.93, 3-4'u acikken 0.45; adaylar kotu gorundukleri icin secildi, fark abartili okunur).
+        --   body70 (biri seni gorurken govde 70+ icin Min. damage 70): can basina kill 0.66 -> 0.39 (29 / 33 can, z -1.5).
+        --     6 govde atisinin hepsi rakibi ~10 canla birakti, ardindan olum. Min. damage 100 kuralin dogru.
+        --   duel_hc70 (gorulurken scout tabani 70): atis gecikmesi ayni (medyan 0.09 / 0.08 sn), isabet %78 -> %55
+        --     (23 / 34 atis). Dusuk hit chance daha erken sikmiyor, sadece iskalatiyor (hc90'in kabuluyle ayni yon).
+        --   jump_block (gorulurken ziplama yok): havada olum 4 / 4 (45 / 40 can), kill 21 / 19: fayda yok, girdini kesiyor.
+        --   hider_off / hider_off2: deney yerine dogrudan uygulandi (bkz. menu.hider_body, varsayilan kapali).
         -- V1.0.104: sp_floor_off (scout'ta iska olmadan Prefer safe point yok) listeden cikti: senin SSG 08 ayarinda Prefer
         -- safe point zaten acik (iki kol ayni), ustelik Avoid unsafe hitboxes'ta Head / Chest / Stomach varken Prefer
         -- safe point o bolgelerde bir sey degistirmiyor. Kosulu o an menude secili silah grubuna gore okundugu icin
@@ -12913,14 +12906,10 @@ K.xp.init = function()
         { id = "unsafe_head", lane = "def", kind = "kpl", min = 40, cap = 2, set = { unsafe_head = true },
             needs = function() return K.xp.user_unsafe_head == true end,
             name = "scout / AWP'de guvensiz kafa noktasina da sik (Avoid unsafe hitboxes'tan Head cikar)" },
-        -- V1.0.104: hider_off (atis basina kill ile) "fark yok" diye reddedildi: 91 atis 43 kill / 103 atis 53 kill (%47 /
-        -- %51, z +0.6), ama can basina kill 0.48 / 0.58 (z +1.7): kural atisin isabetini degil, kac oldurucu atis
-        -- yapabildigini degistiriyor (ext_off ve cap_off2'deki gibi; oldurmeyen govde atisindan sonraki 2 sn'de olum
-        -- %57). cap_off -> cap_off2'deki kuralla: eski sayim kullanilmaz, can basina kill ile sifirdan olculur.
-        -- Beraberlikte kural kapali kalir (fair): kapali hali senin Min. damage 100 kuralinin saf hali.
-        { id = "hider_off2", lane = "atis2", kind = "kpl", min = 40, cap = 2, fair = true, set = { hider_body = false },
-            name = "kafa saklayana govde kurali kapali (can basina kill ile yeniden)" },
-        { id = "peek_real", lane = "peek", kind = "peek", min = 20, set = { peek_real = true },
+        -- V1.0.105: peek_real hazir kararla (preset) reddedildi: 441 canda B kolunda AI peek sayisi 49 -> 29 (%41 az),
+        -- peek basina puan da daha iyi degil (+0.10 / +0.07). AI peek en iyi durumun (duellolarinin %73'u kazaniliyor);
+        -- aday onu azaltiyordu ama olcusu "peek basina puan" oldugu icin motor bunu goremiyordu.
+        { id = "peek_real", lane = "peek", kind = "peek", min = 20, set = { peek_real = true }, preset = "A",
             name = "AI peek sadece gercek kayitta baslar (rakip defensive'deyken yola cikmaz)" },
         -- V1.0.93: roll. needs: sadece Home'dan roll'u actiysan olculur (kapaliyken iki kol ayni olurdu; motor roll'u
         -- hicbir zaman ACMAZ, B kolunda sadece KAPATIR). advise: karar kalici ayar yapmaz, yalnizca oneri satiri
@@ -13466,6 +13455,17 @@ K.xp.init = function()
         end
     end
     xp.load()
+    -- V1.0.105: hazir karar (preset). Deneyin kendi z esigi beklenmeden, loglardaki dogrudan olcumle verilen karar:
+    -- kayitta sonucu olmayan adaya yuklemede yazilir ("A" = calismaz, eski ayar kalir; "B" = kalici). "Reset experiment
+    -- results" bunu da siler; lua yeniden yuklenince geri gelir.
+    for _, c in ipairs(xp.LIST) do
+        local st = c.preset ~= nil and not xp.bad[c.id] and xp.stat(c.id) or nil
+        if st ~= nil and st.st == nil then
+            st.st = c.preset
+            print(("[%s] deney: %s hazir kararla %s (loglardaki dogrudan olcum)"):format(SCRIPT, c.id,
+                c.preset == "B" and "kabul edildi" or "reddedildi"))
+        end
+    end
     xp.apply()
     print(("[%s] deney motoru: %s (%d can olculdu)"):format(SCRIPT, xp.summary(), xp.life))
 end
@@ -13516,6 +13516,12 @@ do
     -- V1.0.66: ping spike kapatma ve quick stop Early kayitli config'te kapaliysa ilk yuklemede bir kez acilir.
     local ok_x, done_x = pcall(database.read, "nykle_win_gs_x66")
     own.aa.x66_migrate = not (ok_x and done_x == true)
+    -- V1.0.105: kafa saklayana govde kurali kayitli config'te acik kaldiysa ilk config yuklemesinde bir kez kapatilir.
+    -- (do blogu: ana fonksiyonun 200 yerel degisken siniri.)
+    do
+        local ok_h, done_h = pcall(database.read, "nykle_win_gs_hider105")
+        own.aa.hider_migrate = not (ok_h and done_h == true)
+    end
     listen("post_config_load", protect("afk auto migrate", function()
         if afk.migrate then
             afk.migrate = false
@@ -13553,6 +13559,11 @@ do
             own.aa.pair_migrate = false
             pcall(menu.dt_pair.set, menu.dt_pair, false)
             pcall(database.write, "nykle_win_gs_dtpair59", true)
+        end
+        if own.aa.hider_migrate then
+            own.aa.hider_migrate = false
+            pcall(menu.hider_body.set, menu.hider_body, false)
+            pcall(database.write, "nykle_win_gs_hider105", true)
         end
         if own.aa.x66_migrate then
             own.aa.x66_migrate = false

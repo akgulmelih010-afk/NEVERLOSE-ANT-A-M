@@ -720,6 +720,22 @@ Logda görülen diğer şeyler (değişiklik yok, ölçülecek):
 
 FPS araştırmasında elenenler (34 ajan, şüpheci kontrolü): `r_drawparticles` / `r_drawdecals` / `r_drawbeams` 0 (duman, molotof ve mermi izi bilgisini siler), `mat_queue_mode`, `fps_max`, `cl_detail_max_sway` (etkisiz ya da zararlı); diğer tick içi önbellek önerileri ölçülebilir kazanç getirmediği için yapılmadı. Asıl FPS kazancı zaten açık olan FPS boost listesinden geliyor.
 
+**V1.0.105** (istek: "uzun sohbette kendi koyduğun kurallar seni sabote ediyor olabilir, hepsini tart"). Kurallar veriye karşı tek tek kontrol edildi.
+
+**Bizi yavaşlatan kural:** "her şey deney motorundan geçer, tek ölçü can başına kill, eşik dolmadan karar yok". Can başına kill çok oynak olduğu için kötü adaylar yüzlerce can çalışmaya devam ediyordu ve aynı anda 8 deney vardı. Son 3 logda (62 can) zayıf dört deneyden 0–1'i açıkken K/D 1.62, 2'si açıkken 0.93, 3–4'ü açıkken 0.45 (bu dördü kötü göründükleri için seçildi, fark abartılı okunur; yön açık).
+
+| Karar (loglardaki doğrudan ölçümle) | Veri |
+|---|---|
+| `body70` kaldırıldı | Can başına kill 0.66 → 0.39; 6 gövde atışının hepsi rakibi ~10 canla bıraktı. Min. damage 100 kuralı doğru. |
+| `duel_hc70` kaldırıldı | Atış gecikmesi aynı (0.09 / 0.08 sn), isabet %78 → %55: düşük hit chance erken sıktırmıyor, ıskalatıyor. |
+| `jump_block` kaldırıldı | Havada ölüm 4 / 4, kill 21 / 19: fayda yok, girdini kesiyor. |
+| `peek_real` reddedildi | 441 canda AI peek sayısını %41 azaltıyordu (49 → 29), peek başına puan da daha iyi değil. Ölçüsü "peek başına puan" olduğu için motor göremiyordu. |
+| "Kafa saklayana gövde" kuralı kapatıldı | Kapalıyken can başına kill 0.48 → 0.58 (z +1.7); aynı işi yapan `ext_body` kapatılınca kill ikiye katlanmıştı; öldürmeyen isabetten sonra ölüm %57. Üçüncü kez sıfırdan ölçmek yerine doğrudan uygulandı (kayıtlı config'te açıksa bir kez kapatılır). |
+
+Çalışan deney sayısı 8 → 3: `unsafe_head`, `retreat3`, `peek_defaa`. Bundan sonra: aynı anda en fazla 3–4 deney; karar için en doğrudan ölçü (olay bazında) kullanılır, motorun eşiği yedek; gerçek bir değişiklik yoksa sürüm çıkmaz. Değişmeyenler: her push'tan önce testler, Min. damage 100, roll'u lua açmaz, tahminle değil veriyle karar.
+
+Test: 431 kontrol.
+
 **V1.0.104** (V1.0.103 logu: iki oturum, kısa DM + 24 dk de_mirage round sunucusu. **26 kill / 29 ölüm**. Hata satırı yok.)
 
 **En büyük bulgu: öldürmeyen atış.** 7 log birlikte, 376 atış:

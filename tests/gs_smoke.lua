@@ -474,7 +474,7 @@ end
 setfenv(fn, env)
 local ok, run_err = pcall(fn)
 check(ok, "yuklendi: " .. tostring(run_err))
-check(printed("V1.0.104 (GameSense edition) yuklendi") ~= nil, "surum satiri V1.0.104")
+check(printed("V1.0.105 (GameSense edition) yuklendi") ~= nil, "surum satiri V1.0.105")
 do
     local px, py, ps = find_ref("  » Panel position X"), find_ref("  » Panel position Y"), find_ref("  » Panel size")
     check(px ~= nil and px.value == 500 and py.value == 620 and ps.value == 160,
@@ -499,12 +499,14 @@ check(#errs == 0, "yuklenirken hata yok" .. (#errs > 0 and (": " .. errs[1]) or 
 do
     local xp_ref = find_ref("Experiments (auto A/B test per life, keeps what wins)")
     check(xp_ref ~= nil and xp_ref.value == true, "V1.0.81: deney motoru varsayilan acik")
-    check(printed("deney motoru: yer: peek_static, exploit: sniper_hs, def: force_off, hareket: cap_off2, koruma: fs_auto_off, hava: air_def2, atis: hc70, atis2: lowhp_off, peek: peek_real, roll: bekliyor, peekaa: peek_defaa, peekgec: peek_delay2 | kalici: yok (0 can olculdu)") ~= nil,
+    check(printed("deney motoru: yer: peek_static, exploit: sniper_hs, def: force_off, hareket: cap_off2, koruma: fs_auto_off, hava: air_def2, atis: hc70, atis2: lowhp_off, peek: bitti, roll: bekliyor, peekaa: peek_defaa, peekgec: peek_delay2 | kalici: yok (0 can olculdu)") ~= nil,
         "V1.0.81: yukleme satiri ilk adaylari yazar (V1.0.98: 11 kulvar + roll bekliyor)")
-    -- V1.0.100: body70 adayinin ayari menude var, varsayilan kapali (MD 100 kurali sadece deneyin B kolunda esner).
+    -- V1.0.105: body70 adayi listeden cikti (veri: Min. damage 100 kurali dogru); secenek duruyor, varsayilan kapali.
     local eb = find_ref("  » Body 70+ while an enemy sees you")
-    check(eb ~= nil and eb.value == false and printed("deney: body70 atlandi") == nil,
-        "V1.0.100: body70 adayinin ayari (Body 70+ while an enemy sees you) menude, varsayilan kapali")
+    check(eb ~= nil and eb.value == false, "V1.0.105: 'Body 70+ while an enemy sees you' secenegi duruyor, varsayilan kapali")
+    -- V1.0.105: hazir karar (preset): peek_real yuklemede reddedilmis sayilir, kulvari calismaz.
+    check(printed("deney: peek_real hazir kararla reddedildi") ~= nil,
+        "V1.0.105: peek_real hazir kararla reddedildi (yukleme satirinda peek: bitti)")
     check(printed("atlandi (menude salteri yok)") == nil,
         "V1.0.96: butun adaylarin ayarlari menude var (peek_defaa / peek_delay2 Peek durumunun ogelerini bulur)")
     if xp_ref ~= nil then xp_ref.value = false end
@@ -550,7 +552,7 @@ check(airlc_ref ~= nil and airlc_ref.value == true, "V1.0.78: havada LC kirma se
 airlc_ref.value = false
 -- V1.0.79: kafa saklayan rakibe govde varsayilan acik; eski bolumler icin kapali.
 local hider_ref = find_ref("Body vs head hiders")
-check(hider_ref ~= nil and hider_ref.value == true, "V1.0.79: kafa saklayana govde secenegi var, varsayilan acik")
+check(hider_ref ~= nil and hider_ref.value == false, "V1.0.105: kafa saklayana govde secenegi var, varsayilan kapali")
 hider_ref.value = false
 local side_ref = find_ref("Sideways static enemy: no forced body yaw")
 check(side_ref ~= nil and side_ref.value == true, "V1.0.75: yan duran statik rakipte zorlama yok secenegi var, varsayilan acik")
@@ -1543,7 +1545,12 @@ do
     local pair_was = pair_ref.value
     pair_ref.value = true -- eski config'te DT pair acik kaydedilmis
     air_ref.value = 40 -- eski config yuklendi
+    hider_ref.value = true -- eski config'te kafa saklayana govde kurali acik kaydedilmis
+    check(db.nykle_win_gs_hider105 == nil, "V1.0.105: config yuklenmeden kural bayragi yazilmaz")
     fire("post_config_load")
+    check(hider_ref.value == false and db.nykle_win_gs_hider105 == true,
+        "V1.0.105: eski config'teki acik 'kafa saklayana govde' kurali bir kez kapatilir (" .. tostring(hider_ref.value) .. ")")
+    hider_ref.value = true -- sonra elle acildi
     check(air_ref.value == 0 and db.nykle_win_gs_airhc47 == true, "V1.0.47: eski config'teki 40 bir kez 0 (" .. tostring(air_ref.value) .. ")")
     check(pair_ref.value == false and db.nykle_win_gs_dtpair59 == true, "V1.0.59: eski config'teki acik DT pair bir kez kapatilir")
     check(cc58.value == true and db.nykle_win_gs_cc58 == true, "V1.0.58: eski config'teki kapali desync keeper bir kez acilir (" .. tostring(cc58.value) .. ")")
@@ -1554,6 +1561,8 @@ do
     check(air_ref.value == 40, "V1.0.47: elle secilen 40'a sonra dokunulmaz")
     check(cc58.value == false, "V1.0.58: elle kapatilan desync keeper'a sonra dokunulmaz")
     check(pair_ref.value == true, "V1.0.59: elle acilan DT pair'e sonra dokunulmaz")
+    check(hider_ref.value == true, "V1.0.105: elle acilan 'kafa saklayana govde' kuralina sonra dokunulmaz")
+    hider_ref.value = false
     cc58.value = true
     pair_ref.value = pair_was
     air_ref.value = 0
@@ -2706,7 +2715,7 @@ errs = errors_since(before)
 check(#errs == 0, "kapanis hatasiz" .. (#errs > 0 and (": " .. errs[1]) or ""))
 check(righthand.value == 1, "kapanista cl_righthand senin degerine doner (" .. tostring(righthand.value) .. ")")
 check(files["nykle_log.txt"] ~= nil and files["nykle_log.txt"]:find("ESKI OTURUM", 1, true) == nil
-    and files["nykle_log.txt"]:find("V1.0.104 (GameSense edition) yuklendi", 1, true) ~= nil,
+    and files["nykle_log.txt"]:find("V1.0.105 (GameSense edition) yuklendi", 1, true) ~= nil,
     "V1.0.41: yeni surumde log dosyasi sifirdan (eski surumun oturumu atildi) [" .. tostring(files["nykle_log.txt"]):sub(1, 200) .. "]")
 check(aspect.value == 0 and sky.value == 1 and notify.value == 8, "V1.0.35: kapanista aspect ratio, r_3dsky ve con_notifytime senin degerine doner ("
     .. tostring(aspect.value) .. ", " .. tostring(sky.value) .. ", " .. tostring(notify.value) .. ")")
