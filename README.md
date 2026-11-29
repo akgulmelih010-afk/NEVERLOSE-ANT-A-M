@@ -720,6 +720,34 @@ Logda görülen diğer şeyler (değişiklik yok, ölçülecek):
 
 FPS araştırmasında elenenler (34 ajan, şüpheci kontrolü): `r_drawparticles` / `r_drawdecals` / `r_drawbeams` 0 (duman, molotof ve mermi izi bilgisini siler), `mat_queue_mode`, `fps_max`, `cl_detail_max_sway` (etkisiz ya da zararlı); diğer tick içi önbellek önerileri ölçülebilir kazanç getirmediği için yapılmadı. Asıl FPS kazancı zaten açık olan FPS boost listesinden geliyor.
 
+**V1.0.104** (V1.0.103 logu: iki oturum, kısa DM + 24 dk de_mirage round sunucusu. **26 kill / 29 ölüm**. Hata satırı yok.)
+
+**En büyük bulgu: öldürmeyen atış.** 7 log birlikte, 376 atış:
+
+| Ölçü | Değer |
+|---|---|
+| Hedefi öldürmeyen atıştan sonraki 2 sn'de ölüm | **%62** (122 atışın 76'sı; ıskadan sonra %66, öldürmeyen isabetten sonra %57) |
+| Atıştan sonraki 2 sn'deki ölümlerin bütün ölümlerdeki payı | **%42** (238 ölümün 101'i) |
+| Bu ölümlerin atıştan 0.3 sn'den sonra geleni | **%70** (0.75 sn'den sonra %54): kaçmaya zaman var |
+| Peek tuşu basılıyken (GameSense geri çeker) aynı oran | %41 (tuşsuz %57) |
+
+**Eski geri çekilme çalışmıyordu.** Açık olduğu canlarda 16 uygun atışın 2'sinde başladı: "son hiçbir rakibin kafanı görmediği nokta" arıyordu, ama rakipler duvardan mermi geçirebildiği için neredeyse hep "görülüyor" sayılıyordun. Başladığında da eğikken 0.6 sn'de 8 birim gidiyordu (atışların yarısı eğikken).
+
+| Ne | Ayrıntı |
+|---|---|
+| **Geri çekilme baştan yazıldı** (`retreat3`, sıfırdan ölçülür) | (1) Son 3 sn'de durduğun noktalar tutulur. (2) Scout / AWP ile her aimbot atışında, atış yaptığın rakip (ve AA hedefi) şimdi kafana mermi ulaştırabiliyorsa (duvardan dahil), geçmişteki en yakın **güvenli** noktaya dönülür: o rakiplerin mermisi oradaki kafana ve göğsüne hiç ulaşmıyor. Öyle nokta yoksa ve buradaki kafa atışı öldürücüyse, kafa atışının öldürmediği (duvardan zayıflamış) en iyi nokta. (3) Nokta ayakta da güvenliyse **ayağa kalkılıp tam hızla** gidilir (eğilme ve yürüme tuşları, GameSense quick stop ve slow motion o sürede kapalı); sadece eğikken güvenliyse eğik kalınır. (4) Noktanın 12 birim arkasına varınca, silah yeniden hazır olunca (~1.1 sn), hedef ölünce, **sen başka bir yön tuşuna basınca** ya da zıplayınca biter. Peek tuşu basılıyken çalışmaz (onu GameSense yapıyor). Başlamazsa sebebi loga yazılır (`dbg geri cekilme yok: ...`). |
+| **Beraberlikte eski ayar** | `retreat3`, `jump_block`, `body70`, `duel_hc70`, `unsafe_head` artık ancak can başına kill belirgin artarsa (z ≥ 1) kalıcı olur. Önceden "örnek dolunca iyi taraf" (z ≥ 0) idi: etkisiz bir özelliğin yarı yarıya kalıcı olma ihtimali vardı; bunlar senin girdini ya da kuralını değiştirdiği için bu doğru değildi. |
+| **`unsafe_head` koşulu** | Koşul, o an menüde seçili silah grubuna göre okunuyordu; 52 canın 7'sinde ölçülemedi. Artık scout / AWP elindeyken okunan listene bakar. `sp_floor_off` listeden çıktı (senin SSG 08 ayarında Prefer safe point zaten açık). |
+| **`hider_off2`** | `hider_off` atış başına kill ile "fark yok" diye reddedildi (%47 / %51), ama can başına kill 0.48 / 0.58 (z +1.7): kural isabeti değil, kaç öldürücü atış yapabildiğini değiştiriyor. `cap_off` → `cap_off2`'deki gibi can başına kill ile sıfırdan. |
+| **Test** | 427 kontrol. Yeni: güvenli noktaya dönüş (ayakta, tuşlar bırakılır), silah hazır olana kadar sürme, varınca / yön değişince / zıplayınca / hedef ölünce / ölünce bitme, başlamama sebepleri, alçak siper (sadece eğikken güvenli), ince duvar (zayıf nokta), ölüm / doğuştan önceki noktalara dönmeme. |
+
+Bu oturumdan:
+
+- **`unsafe_head` umut verici ama erken:** güvensiz kafaya da sıkılan canlarda can başına atış 0.87 → 1.77, kill 8 → 15 (23 / 22 can); isabet düşmedi (%55 → %61). Henüz karar yok.
+- **`body70` kötü gidiyor:** 14 kez devreye girdi, 6 gövde atışı (hepsi ~90 hasar, rakip 10 canla kaldı), ardından 3 sn içinde 9 ölüm; can başına kill 0.60 → 0.41. Öldürmeyen atışın bedeli yukarıdaki tabloda. Motor karar verecek.
+- **Gösterge:** SALDIR 13 kill / 3 ölüm, SAVUN 8 / 9, DENK 5 / 9.
+- `fs_contact` ret (fark yok).
+
 **V1.0.103** (V1.0.102 logu: 9 dk, de_mirage round sunucusu, **6 kill / 5 ölüm**. Senin aimbot ayarların ilk kez logda.)
 
 **Senin scout ayarların** (SSG 08):

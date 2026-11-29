@@ -210,6 +210,13 @@ function client.trace_bullet(from_ent, x1, y1, z1, x2, y2, z2)
         return (d or 0) > 0 and target or -1, d or 0
     end
     if target == 1 then
+        -- V1.0.104: W.dmg_to_me(from_ent, x2, y2, z2) verildiyse hasar merminin gittigi noktaya gore (geri cekilme: siper).
+        if W.dmg_to_me ~= nil then
+            local d = W.dmg_to_me(from_ent, x2, y2, z2)
+            if d ~= nil then
+                return d > 0 and 1 or -1, d
+            end
+        end
         local o = ORIGIN[from_ent]
         local moved = o ~= nil and ((x1 - o[1]) ^ 2 + (y1 - o[2]) ^ 2) >= 30 * 30
         local sees = moved and W.sees_ahead[from_ent] or W.sees[from_ent]
@@ -293,6 +300,7 @@ end
 function entity.hitbox_position(ent, hb)
     local o = ORIGIN[ent]
     if o == nil then return nil end
+    if ent == 1 and hb == 0 and W.head_z ~= nil then return o[1], o[2], o[3] + W.head_z end -- V1.0.104: egik kafa
     return o[1], o[2], o[3] + (HITBOX_Z[hb] or 40)
 end
 function entity.get_prop(ent, name, idx)
@@ -466,7 +474,7 @@ end
 setfenv(fn, env)
 local ok, run_err = pcall(fn)
 check(ok, "yuklendi: " .. tostring(run_err))
-check(printed("V1.0.103 (GameSense edition) yuklendi") ~= nil, "surum satiri V1.0.103")
+check(printed("V1.0.104 (GameSense edition) yuklendi") ~= nil, "surum satiri V1.0.104")
 do
     local px, py, ps = find_ref("  » Panel position X"), find_ref("  » Panel position Y"), find_ref("  » Panel size")
     check(px ~= nil and px.value == 500 and py.value == 620 and ps.value == 160,
@@ -511,7 +519,8 @@ local function tick(n)
     for _ = 1, n or 1 do
         W.tick = W.tick + 1
         cmdno = cmdno + 1
-        local cmd = { command_number = cmdno, chokedcommands = 0, in_jump = W.jump and 1 or 0, in_duck = 0, in_use = 0,
+        local cmd = { command_number = cmdno, chokedcommands = 0, in_jump = W.jump and 1 or 0, in_duck = W.in_duck and 1 or 0, in_use = 0,
+            in_speed = W.in_speed and 1 or 0, -- V1.0.104: egilme / yurume tuslari (geri cekilme bunlari birakir)
             in_forward = W.speed > 0 and 1 or 0, in_back = 0, in_moveleft = 0, in_moveright = 0,
             forwardmove = W.speed > 0 and 450 or 0, sidemove = 0, yaw = 0, pitch = 0, weaponselect = 0 }
         last_cmd = cmd
@@ -2697,7 +2706,7 @@ errs = errors_since(before)
 check(#errs == 0, "kapanis hatasiz" .. (#errs > 0 and (": " .. errs[1]) or ""))
 check(righthand.value == 1, "kapanista cl_righthand senin degerine doner (" .. tostring(righthand.value) .. ")")
 check(files["nykle_log.txt"] ~= nil and files["nykle_log.txt"]:find("ESKI OTURUM", 1, true) == nil
-    and files["nykle_log.txt"]:find("V1.0.103 (GameSense edition) yuklendi", 1, true) ~= nil,
+    and files["nykle_log.txt"]:find("V1.0.104 (GameSense edition) yuklendi", 1, true) ~= nil,
     "V1.0.41: yeni surumde log dosyasi sifirdan (eski surumun oturumu atildi) [" .. tostring(files["nykle_log.txt"]):sub(1, 200) .. "]")
 check(aspect.value == 0 and sky.value == 1 and notify.value == 8, "V1.0.35: kapanista aspect ratio, r_3dsky ve con_notifytime senin degerine doner ("
     .. tostring(aspect.value) .. ", " .. tostring(sky.value) .. ", " .. tostring(notify.value) .. ")")
@@ -3519,116 +3528,262 @@ do
 end
 
 -------------------------------------------------------------------------------
--- V1.0.99: scout / AWP atisindan sonra goruluyorsan siperine geri cekilme (varsayilan kapali, deneyle olculur)
+-- V1.0.104: scout / AWP atisindan sonra son guvenli noktaya donus (varsayilan kapali, deney retreat3 olcer)
+-- (Dosyanin sonunda: zamani ve sayimlari ilerlettigi icin oncekilerin sonucunu degistirmesin.)
 -------------------------------------------------------------------------------
--- (V1.0.101: dosyanin sonuna tasindi; zamani ve sayimlari ilerlettigi icin oncekilerin sonucunu degistirmesin.)
 do
     local xp_off = find_ref("Experiments (auto A/B test per life, keeps what wins)")
     local xp_was = xp_off ~= nil and xp_off.value
     if xp_off ~= nil then xp_off.value = false end
     tick(4)
-    local rr = find_ref("After a scout / AWP shot while seen: walk back to cover (0.6 s)")
-    check(rr ~= nil and rr.value == false, "V1.0.99: geri cekilme secenegi var, varsayilan kapali")
-    local o1, wc_was, thr_was = ORIGIN[1], W.weapon_class, W.threat
+    local rr = find_ref("After a scout / AWP shot: run back to the last safe spot (until the bolt is ready)")
+    check(rr ~= nil and rr.value == false, "V1.0.104: geri cekilme secenegi var, varsayilan kapali")
+    local qs, sm = find_ref("Quick stop"), find_ref("Slow motion")
+    local o1, wc_was, thr_was, sm_was = ORIGIN[1], W.weapon_class, W.threat, sm.value
     W.weapon_class, W.next_attack, W.flags, W.speed, W.duck, W.jump, W.z = "CWeaponSSG08", 0, 1, 0, 0, nil, nil
     W.threat, W.sees[2], W.sees[3] = 2, false, false
-    local function shoot(id)
-        fire("aim_fire", { id = id, target = 2, hitgroup = 1, damage = 120, hit_chance = 90, backtrack = 0, x = 500, y = 0, z = 70 })
+    sm.value = true -- senin Slow motion kutun acik (tus basili degil)
+    -- Dunya: dusman 2'nin mermisi y <= -20 olan noktalara 80 hasarla ulasir (acik alan), otesine hic ulasmaz (siper).
+    local function cover(from, x, y, z)
+        if from ~= 2 then return 0 end
+        return y <= -20 and 80 or 0
     end
-    ORIGIN[1] = { 0, 0, 0 }
-    tick(20) -- siper noktasi (0, 0): kimse gormuyor
-    ORIGIN[1] = { 0, -60, 0 } -- 60 birim saga peek, dusman 2 goruyor
-    W.sees[2] = true
-    tick(4)
-    shoot(991)
-    tick(1)
-    local off_side = last_cmd.sidemove
+    W.dmg_to_me = cover
+    local shot_id = 990
+    -- Her atis iska olarak kapatilir (oteki testlerin isabet sayimlarina girmesin); surgu 1.25 sn.
+    local function shoot()
+        shot_id = shot_id + 1
+        W.next_attack = now() + 1.25
+        fire("aim_fire", { id = shot_id, target = 2, hitgroup = 1, damage = 120, hit_chance = 90, backtrack = 0, x = 500, y = 0, z = 70 })
+        fire("aim_miss", { id = shot_id, target = 2, hitgroup = 1, reason = "spread" })
+    end
+    -- Siperde 0.5 sn dur, sonra 60 birim acige cik (0.1 sn).
+    local function peek()
+        W.next_attack = 0
+        ORIGIN[1] = { 0, 0, 0 }
+        tick(32)
+        ORIGIN[1] = { 0, -60, 0 }
+        tick(6)
+    end
+    local from
+
+    -- Secenek kapali: harekete dokunulmaz, satir yazilmaz.
+    peek()
+    from = #prints + 1
+    shoot()
+    tick(2)
+    check(last_cmd.sidemove == 0 and printed("dbg geri cekilme", from) == nil,
+        "V1.0.104: secenek kapaliyken atistan sonra harekete dokunulmaz, satir yazilmaz (" .. tostring(last_cmd.sidemove) .. ")")
+
+    -- Acik: gecmisteki en yakin guvenli noktaya (60 birim geride) ayakta ve tam hizla; quick stop / slow motion kapali.
     rr.value = true
-    -- V1.0.101: tek tick'lik gorus kesintisi siper noktasini acik noktaya tasimaz.
-    W.sees[2] = false
-    tick(2)
-    W.sees[2] = true
-    tick(4)
-    local from = #prints + 1
-    shoot(992)
+    peek()
+    W.in_duck, W.in_speed = true, true -- egilme ve yurume tuslari basili
+    from = #prints + 1
+    shoot()
     tick(1)
-    local side_on, fwd_on = last_cmd.sidemove, last_cmd.forwardmove
-    local start_line = printed("dbg geri cekilme: 60 birim geri", from)
-    -- V1.0.103: geri cekilirken GameSense quick stop'u kapali (frenlemesin), bitince senin ayarin geri gelir.
-    local qs = find_ref("Quick stop")
+    local start_line = printed("dbg geri cekilme: 60 birim geri, ayakta, guvenli nokta (burada kafana 80 hasar ulasiyor, 1 rakip)", from)
+    check(start_line ~= nil and last_cmd.sidemove < -400 and math.abs(last_cmd.forwardmove) < 1,
+        "V1.0.104: scout atisindan sonra gecmisteki en yakin guvenli noktaya donulur (" .. tostring(printed("dbg geri cekilme", from))
+        .. " | " .. tostring(last_cmd.sidemove) .. ")")
+    check(last_cmd.in_duck == 0 and last_cmd.in_speed == 0,
+        "V1.0.104: nokta ayakta da guvenliyse egilme ve yurume tuslari birakilir (" .. tostring(last_cmd.in_duck) .. ", "
+        .. tostring(last_cmd.in_speed) .. ")")
     tick(1)
-    local qs_during = qs and qs.value
-    -- V1.0.101: gorus kesilse de hedef canliyken birakmaz (noktaya / sure dolana kadar).
-    W.sees[2] = false
-    tick(4)
+    check(qs.value == false and sm.value == false, "V1.0.104: geri cekilirken GameSense quick stop ve slow motion kapali ("
+        .. tostring(qs.value) .. ", " .. tostring(sm.value) .. ")")
+    tick(40) -- 0.65 sn: eski surumun 0.6 sn siniri yok, surgu bitene kadar surer
     local kept = last_cmd.sidemove
-    tick(40)
-    local end_line = printed("dbg geri cekilme bitti: sure doldu", from)
-    local after_side = last_cmd.sidemove
+    tick(40) -- surgu 1.25 sn; silah hazira 0.15 sn kala biter
+    local ready_line = printed("dbg geri cekilme bitti: silah hazir", from)
+    check(kept < -400 and ready_line ~= nil and last_cmd.sidemove == 0 and last_cmd.in_duck == 1,
+        "V1.0.104: silah yeniden hazir olana kadar surer, sonra kontrol sende (" .. tostring(kept) .. ", " .. tostring(ready_line) .. ")")
     tick(2)
-    local qs_after = qs and qs.value
-    -- V1.0.101: hedef olup kimse gormuyorsa hemen biter. (Siper noktasi yeniden kurulur; atis iska olarak kapatilir ki
-    -- oteki testlerin sayimlarina "isabet" diye girmesin.)
-    W.sees[2] = false
-    ORIGIN[1] = { 0, 0, 0 }
-    tick(20)
-    ORIGIN[1] = { 0, -60, 0 }
-    W.sees[2] = true
-    tick(4)
+    check(qs.value == true and sm.value == true, "V1.0.104: bitince quick stop ve slow motion senin ayarina doner ("
+        .. tostring(qs.value) .. ", " .. tostring(sm.value) .. ")")
+    W.in_duck, W.in_speed = nil, nil
+
+    -- Noktanin 12 birim arkasina varinca biter.
+    peek()
     from = #prints + 1
-    shoot(993)
-    fire("aim_miss", { id = 993, target = 2, hitgroup = 1, reason = "spread" })
+    shoot()
     tick(2)
-    local dead_start = printed("dbg geri cekilme: 60 birim geri", from)
-    W.edead = { [2] = true }
-    W.sees[2] = false
-    tick(4)
-    local dead_end = printed("dbg geri cekilme bitti: hedef oldu, kimse gormuyor", from)
-    W.edead = nil
-    -- V1.0.103: fonksiyon bir sure cagrilmazsa (oldun) yarim kalan geri cekilme atilir, eski noktaya yurunmez.
-    W.sees[2] = false
-    ORIGIN[1] = { 0, 0, 0 }
-    tick(20)
-    ORIGIN[1] = { 0, -60, 0 }
-    W.sees[2] = true
-    tick(4)
-    from = #prints + 1
-    shoot(995)
-    fire("aim_miss", { id = 995, target = 2, hitgroup = 1, reason = "spread" })
+    ORIGIN[1] = { 0, 12, 0 }
     tick(1)
+    check(printed("dbg geri cekilme bitti: noktaya varildi", from) ~= nil, "V1.0.104: noktanin arkasina varinca biter ("
+        .. tostring(printed("dbg geri cekilme bitti", from)) .. ")")
+
+    -- Atis aninda bastigin tusu tutmaya devam etmek iptal etmez; yeni bir yon tusu eder.
+    W.next_attack = 0
+    ORIGIN[1] = { 0, 0, 0 }
+    tick(32)
+    ORIGIN[1] = { 0, -60, 0 }
+    W.speed = 100 -- ileri tusu basili
+    tick(6)
+    from = #prints + 1
+    shoot()
+    tick(12)
+    local held = last_cmd.sidemove < -400 and printed("dbg geri cekilme bitti", from) == nil
+    W.speed = 0 -- tus birakildi: surer
+    tick(4)
+    local released = last_cmd.sidemove < -400 and printed("dbg geri cekilme bitti", from) == nil
+    W.speed = 100 -- yeniden ayni tus: atis anindakiyle ayni, surer
+    tick(4)
+    local same_key = printed("dbg geri cekilme bitti", from) == nil
+    W.speed = 0
+    tick(60)
+    peek()
+    from = #prints + 1
+    shoot()
+    tick(4)
+    W.speed = 100 -- atis aninda tus yoktu, simdi basildi: kontrol sende
+    tick(1)
+    local changed = printed("dbg geri cekilme bitti: sen yon degistirdin", from)
+    W.speed = 0
+    check(held and released and same_key and changed ~= nil,
+        "V1.0.104: ayni tusu tutmak / birakmak iptal etmez, yeni yon tusu eder (" .. tostring(held) .. ", " .. tostring(released)
+        .. ", " .. tostring(same_key) .. ", " .. tostring(changed) .. ")")
+
+    -- Ziplayinca (yerden kesilince) iptal.
+    peek()
+    from = #prints + 1
+    shoot()
+    tick(3)
+    W.flags = 0
+    tick(1)
+    W.flags = 1
+    check(printed("dbg geri cekilme bitti: iptal", from) ~= nil, "V1.0.104: yerden kesilince geri cekilme iptal")
+    tick(8)
+
+    -- Hedef olup kimse gormuyorsa hemen biter.
+    peek()
+    from = #prints + 1
+    shoot()
+    tick(2)
+    W.edead, W.threat = { [2] = true }, nil
+    tick(4)
+    check(printed("dbg geri cekilme bitti: hedef oldu, kimse gormuyor", from) ~= nil,
+        "V1.0.104: hedef olup kimse gormuyorsa geri cekilme hemen biter (" .. tostring(printed("dbg geri cekilme bitti", from)) .. ")")
+    W.edead, W.threat = nil, 2
+
+    -- Olum olayi: aninda kapatilir, ezilen ayarlar ayni anda geri gelir.
+    peek()
+    from = #prints + 1
+    shoot()
+    tick(3)
+    local qs_mid = qs.value
+    fire("player_death", { userid = 1, attacker = 2, headshot = true, penetrated = 0, weapon = "ssg08" })
+    check(qs_mid == false and printed("dbg geri cekilme bitti: oldun", from) ~= nil and qs.value == true and sm.value == true,
+        "V1.0.104: olunce geri cekilme kapatilir, quick stop / slow motion hemen senin ayarina doner (" .. tostring(qs_mid)
+        .. ", " .. tostring(qs.value) .. ", " .. tostring(sm.value) .. ")")
+    fire("player_spawn", { userid = 1 })
+    -- Dogustan onceki noktalar kullanilmaz: siperdeki eski noktalar gecmiste dursa da (0.6 sn once) donulmez.
+    W.next_attack = 0
+    tick(8)
+    from = #prints + 1
+    shoot()
+    tick(2)
+    check(printed("dbg geri cekilme yok: yakinda (8-200 birim, son 3 sn) durdugun baska nokta yok", from) ~= nil,
+        "V1.0.104: olum / dogustan onceki noktalara donulmez (" .. tostring(printed("dbg geri cekilme", from)) .. ")")
+    tick(80)
+
+    -- Olum olayi gelmeden cagri kesilirse (tur bitti / spin) yarim kalan atilir.
+    peek()
+    from = #prints + 1
+    shoot()
+    tick(2)
     W.dead = true
     tick(60)
     W.dead = nil
     tick(2)
-    local stale_line = printed("dbg geri cekilme bitti: yarida kaldi", from)
-    check(stale_line ~= nil, "V1.0.103: oldugunde / tur bittiginde yarim kalan geri cekilme atilir (" .. tostring(stale_line) .. ")")
-    -- Scout / AWP disinda calismaz.
-    W.sees[2] = true
-    tick(4)
-    W.weapon_class = "CDEagle"
+    check(printed("dbg geri cekilme bitti: yarida kaldi", from) ~= nil, "V1.0.104: cagri kesilince yarim kalan geri cekilme atilir")
+
+    -- Baslamama sebepleri loga yazilir.
+    W.next_attack = 0
+    ORIGIN[1] = { 0, -60, 0 }
+    tick(220) -- 3.4 sn acikta: gecmiste baska nokta yok
     from = #prints + 1
-    shoot(994)
+    shoot()
     tick(2)
-    local deagle_quiet = printed("dbg geri cekilme:", from) == nil and last_cmd.sidemove == 0
+    local no_hist = printed("dbg geri cekilme yok: yakinda (8-200 birim, son 3 sn) durdugun baska nokta yok", from)
+    W.next_attack = 0
+    ORIGIN[1] = { 0, 0, 0 }
+    tick(32)
+    from = #prints + 1
+    shoot()
+    tick(2)
+    local not_seen = printed("dbg geri cekilme yok: burada kafana mermi ulasmiyor", from)
+    check(no_hist ~= nil and not_seen ~= nil and last_cmd.sidemove == 0,
+        "V1.0.104: baslamazsa sebebi yazilir (gecmis yok / burada vurulamiyorsun): " .. tostring(no_hist) .. " | " .. tostring(not_seen))
+
+    -- Alcak siper: nokta sadece egikken guvenli (60 birimin ustu acik). Egiksen egik kalinir.
+    W.dmg_to_me = function(f, x, y, z)
+        if f ~= 2 then return 0 end
+        if y <= -20 then return 80 end
+        return z >= 60 and 80 or 0
+    end
+    W.head_z, W.in_duck = 50, true
+    peek()
+    from = #prints + 1
+    shoot()
+    tick(1)
+    local low_line = printed("dbg geri cekilme: 60 birim geri, egik, guvenli nokta", from)
+    check(low_line ~= nil and last_cmd.in_duck == 1 and last_cmd.sidemove < -400,
+        "V1.0.104: nokta sadece egikken guvenliyse egik kalinir (" .. tostring(printed("dbg geri cekilme", from)) .. ", egilme "
+        .. tostring(last_cmd.in_duck) .. ")")
+    tick(90)
+    -- Ayaktayken ayni alcak siper guvenli degil: nokta yok.
+    W.head_z, W.in_duck = nil, nil
+    peek()
+    from = #prints + 1
+    shoot()
+    tick(2)
+    check(printed("dbg geri cekilme yok: 1 noktanin hicbiri guvenli degil", from) ~= nil,
+        "V1.0.104: ayaktayken alcak siper guvenli sayilmaz (" .. tostring(printed("dbg geri cekilme", from)) .. ")")
+
+    -- Ince duvar: siperde kafa atisi oldurmuyor (20 x 3.4 < 100), aciktaki olduruyor: zayif noktaya donulur.
+    W.dmg_to_me = function(f, x, y, z)
+        if f ~= 2 then return 0 end
+        return y <= -20 and 80 or 20
+    end
+    peek()
+    from = #prints + 1
+    shoot()
+    tick(1)
+    local thin_line = printed("dbg geri cekilme: 60 birim geri, ayakta, zayif nokta (kafana 20)", from)
+    tick(90)
+    -- Kalin olmayan duvar: siperde de oldurucu (40 x 3.4 >= 100): donulmez.
+    W.dmg_to_me = function(f, x, y, z)
+        if f ~= 2 then return 0 end
+        return y <= -20 and 80 or 40
+    end
+    peek()
+    from = #prints + 1
+    shoot()
+    tick(2)
+    local lethal_line = printed("dbg geri cekilme yok: 1 noktanin hicbiri guvenli degil", from)
+    check(thin_line ~= nil and lethal_line ~= nil,
+        "V1.0.104: guvenli nokta yoksa kafa atisinin oldurmedigi noktaya donulur; orada da oldurucuyse donulmez ("
+        .. tostring(thin_line) .. " | " .. tostring(lethal_line) .. ")")
+
+    -- Scout / AWP disinda calismaz, satir da yazmaz.
+    W.dmg_to_me = cover
+    peek()
+    W.weapon_class = "CDEagle"
+    tick(2)
+    from = #prints + 1
+    shoot()
+    tick(2)
+    check(printed("dbg geri cekilme", from) == nil and last_cmd.sidemove == 0, "V1.0.104: scout / AWP disinda geri cekilme yok")
+
     rr.value = false
+    sm.value = sm_was
+    W.dmg_to_me, W.next_attack = nil, 0
     W.sees[2] = false
     ORIGIN[1], W.weapon_class, W.threat = o1, wc_was, thr_was
-    tick(20)
-    check(off_side == 0, "V1.0.99: secenek kapaliyken atistan sonra harekete dokunulmaz (" .. tostring(off_side) .. ")")
-    check(start_line ~= nil and side_on < -400 and math.abs(fwd_on) < 1,
-        "V1.0.99: scout atisindan sonra goruluyorsan son gorulmedigin noktaya (60 birim sola) yurunur; tek tick'lik gorus "
-        .. "kesintisi noktayi bozmaz (" .. tostring(side_on) .. ", " .. tostring(fwd_on) .. ")")
-    check(kept < -400 and end_line ~= nil and after_side == 0,
-        "V1.0.101: gorus kesilse de hedef canliyken surer, sure dolunca kontrol sende (" .. tostring(kept) .. ", "
-        .. tostring(end_line) .. ")")
-    check(dead_start ~= nil and dead_end ~= nil, "V1.0.101: hedef olup kimse gormuyorsa geri cekilme hemen biter ("
-        .. tostring(dead_start) .. " / " .. tostring(dead_end) .. ")")
-    check(qs_during == false and qs_after == true, "V1.0.103: geri cekilirken quick stop kapali, sonra senin ayarin ("
-        .. tostring(qs_during) .. ", " .. tostring(qs_after) .. ")")
-    check(deagle_quiet, "V1.0.99: scout / AWP disinda geri cekilme yok")
     if xp_off ~= nil then xp_off.value = xp_was end
+    tick(20)
 end
-
 
 -------------------------------------------------------------------------------
 -- V1.0.102: seni goren biri varken scout hit chance tabani (duel_hc); scout / AWP safe point tabani salteri

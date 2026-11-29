@@ -186,7 +186,7 @@ local function nykle_main()
 
 local SCRIPT = "Nykle.win"
 -- Her guncellemede artar; yuklenince konsola yazilir ki hangi surumun calistigi belli olsun.
-local VERSION = "1.0.103"
+local VERSION = "1.0.104"
 -- V1.0.41 (istek): log dosyasi her yeni surumde sifirdan baslar; dosyada bu surumun yukleme satiri yoksa eski
 -- oturumlar atilir (karisik olmasin).
 -- V1.0.55: hangi surumun dosyasi oldugu veritabaninda da tutulur (uzun bir oturumda yukleme satiri 1 MB / 13000 satir
@@ -1624,7 +1624,7 @@ menu.fs_contact     = grp.protect_raw:switch("Invert freestanding side at first 
 menu.no_jump_seen   = grp.protect_raw:switch("Block jump while seen (not jump-scout)", false)
 -- V1.0.99: bkz. own.aa.blocks_jump ve own.aa.retreat (ikisi de deney motorunda olculur).
 menu.no_jump_all    = grp.protect_raw:switch("  » Block jump while seen: also jump scout", false)
-menu.auto_retreat   = grp.protect_raw:switch("After a scout / AWP shot while seen: walk back to cover (0.6 s)", false)
+menu.auto_retreat   = grp.protect_raw:switch("After a scout / AWP shot: run back to the last safe spot (until the bolt is ready)", false)
 menu.fd_guard       = grp.protect:switch("Release fake duck near knife", true)
 -- V1.0.10 oyun logu: 22 olumun 10'u fake duck'ta; 3'unde ilk sniper mermisinden sonra fake duck'ta kalinip
 -- ikinci mermiyle olundu. Sniper (scout / AWP) ile vurulunca o seni gordukce (en az 1.25, en fazla 3 sn)
@@ -5574,18 +5574,25 @@ end
 resolver.unsafe_head = function(class)
     local scope = rage_scope(class)
     local wanted = nil
-    if on(menu.unsafe_head) and scope ~= nil and refs.avoid_unsafe ~= nil and (class == "CWeaponSSG08" or class == "CWeaponAWP") then
+    if scope ~= nil and refs.avoid_unsafe ~= nil and (class == "CWeaponSSG08" or class == "CWeaponAWP") then
+        -- Senin listen (bu silah grubunun; ezdiysek ezmeden onceki). V1.0.104: listede Head var mi, deneyin kosulu
+        -- icin hatirlanir (K.xp.user_unsafe_head): kosul yalnizca scout / AWP elindeyken okunan degere bakar.
         local user = user_value("avoid_unsafe")
         if type(user) == "table" then
-            local rest, had = {}, false
+            local rest, had = nil, false
             for _, v in ipairs(user) do
                 if v == "Head" then
                     had = true
-                else
-                    rest[#rest + 1] = v
                 end
             end
-            if had then
+            K.xp.user_unsafe_head = had
+            if had and on(menu.unsafe_head) then
+                rest = {}
+                for _, v in ipairs(user) do
+                    if v ~= "Head" then
+                        rest[#rest + 1] = v
+                    end
+                end
                 wanted = rest
             end
         end
@@ -8301,21 +8308,63 @@ own.aa.move = function(cmd, lp, class)
     end
 end
 
--- V1.0.99 (4 log, 188 olum): olumlerin %30'u kendi atisindan sonraki 1.25 sn'de (surgu cekilirken), 30'u iskadan
--- sonra, 39'unda seni olduren ayni rakip. Peek tusu basiliyken (AI peek / GameSense atistan sonra geri dondurur) K/D
--- 1.53, basili degilken 0.84. Scout / AWP ile ates ettiginde hala goruluyorsan, en son hicbir dusmanin kafani gormedigi
--- noktaya (en fazla 3 sn once, 8-200 birim geride) en fazla 0.6 sn geri yurunur. Gorus kesilince, noktaya varinca ya da
--- sure dolunca kontrol hemen sende. Peek tusu basiliyken, AI peek / AFK'de, havada, merdivende ve fake duck'ta calismaz.
--- V1.0.101 (V1.0.99 logu: B kolundaki 10 canda 2 geri cekilme, ikisi de 1-2 birimde "siperdesin" ile bitti, birinde 1 sn
--- sonra oldun): gorus bilgisi bir tick kesilince birakiyordu. Simdi (1) atisin hedefi son 16 tick'te seni gorduyse de
--- goruluyor sayilir (exposure.now sadece AA hedefine bakar); (2) gorus kesilince birakilmaz: noktaya varinca, sure
--- dolunca ya da hedef olup kimse gormuyorsa biter; (3) siper noktasi ancak en az 6 tick ust uste gorulmeyince yazilir
--- (tek tick'lik kesinti acik bir noktayi siper sanmasin); (4) nokta 12 birim daha geriye uzatilir (siperin kenari degil
--- arkasi).
-K.retreat = { spot = nil, spot_t = -1000, shot = -1000, dest = nil, from = nil, until_t = -1000, target = nil,
-    hidden = nil }
-own.aa.retreat = function(cmd, lp, class)
+-- Atistan sonra sipere donus (menu.auto_retreat; deney retreat3).
+-- V1.0.99 (4 log, 188 olum): olumlerin %30'u kendi atisindan sonraki 1.25 sn'de. Peek tusu basiliyken (GameSense /
+-- AI peek atistan sonra geri dondurur) K/D 1.53, basili degilken 0.84.
+-- V1.0.104 (7 log, 376 atis): hedefi oldurmeyen atistan sonraki 2 sn'de olum %62 (122 atisin 76'si); atistan sonraki
+-- 2 sn'deki 101 olum butun olumlerin %42'si ve %70'i atistan 0.3 sn'den SONRA geliyor (kacmaya zaman var). Ama eski
+-- surum (son hicbir dusmanin kafani "gormedigi" nokta) B kolunda 16 uygun atisin 2'sinde basladi: duvardan mermi
+-- gecirebilen rakipler yuzunden neredeyse hep "goruluyor" sayiliyordun; basladiginda da egikken 0.6 sn'de 8 birim
+-- gidiyordu (atislarin yarisi egikken). Yeni hali:
+--   1. Son 3 sn'de durdugun noktalar tutulur (yerde, 4 tick'te bir).
+--   2. Scout / AWP ile her aimbot atisinda: atis yaptigin rakip (ve AA hedefi) simdi kafana mermi ulastirabiliyorsa
+--      (duvardan dahil), gecmisteki en yakin "guvenli" noktaya donulur: o rakiplerin mermisi oradaki kafana ve
+--      gogsune hic ulasmiyor (client.trace_bullet, oyuncular yok sayilarak). Oyle nokta yoksa ve buradaki kafa
+--      atisi oldurucuyse, kafa atisinin oldurmedigi (duvardan zayiflamis) en iyi nokta.
+--   3. Nokta ayakta da guvenliyse ayaga kalkilir (egilme, yavas yurume ve GameSense quick stop / slow motion o surede
+--      kapali): egik donus 1 sn'de ~30 birim, ayakta 100+. Sadece egikken guvenliyse egik kalinir.
+--   4. Noktanin 12 birim arkasina varinca, silah yeniden hazir olunca (surgu ~1.1 sn), hedef olup kimse gormuyorsa,
+--      sen baska bir yon tusuna basinca ya da zipladiginda biter. En fazla 1.3 sn.
+-- Peek tusu basiliyken, AI peek / AFK'de, havada, merdivende ve fake duck'ta calismaz. Baslamazsa sebebi loga yazilir.
+K.RETREAT = { every = 4, keep = 48, window = 3.0, min = 8, max = 200, extra = 12, cap = 1.3, level = 24, tries = 8,
+    gap = 10, stand = 72, ready = 0.15, lethal = 3.4 }
+K.retreat = { shot = -1000, dest = nil, from = nil, until_t = -1000, target = nil, start = nil, stand = false,
+    in_f = 0, in_s = 0, uf = 0, us = 0, hist = {}, hist_i = 0, hist_tick = -1000, hist_cut = -1000, last_call = -1000,
+    list = { n = 0 } }
+
+-- Geri cekilmeyi bitirir: durum sifirlanir, ezdigimiz GameSense ayarlari (quick stop, slow motion) geri verilir.
+K.retreat.clear = function(reason, mine)
     local R = K.retreat
+    if R.dest == nil then
+        return
+    end
+    if on(menu.enabled) and on(menu.debug_log) then
+        local gone = 0
+        if mine ~= nil and R.from ~= nil then
+            local gx, gy = mine.x - R.from.x, mine.y - R.from.y
+            gone = sqrt(gx * gx + gy * gy)
+        end
+        print(("[%s] dbg geri cekilme bitti: %s (%d birim gidildi, %.2f sn)"):format(SCRIPT, reason, round(gone),
+            max(0, realtime() - (R.start or realtime()))))
+    end
+    R.dest, R.from, R.target, R.start = nil, nil, nil, nil
+    override("slowwalk", nil)
+    override("quick_stop", nil, nil)
+    override("quick_stop_opts", nil, nil)
+end
+
+-- Kullanicinin kendi hareket girdisinin isareti (own.aa.move degistirmeden once; tick_aa cagirir).
+K.retreat.sign = function(v)
+    v = tonumber(v) or 0
+    return v > 5 and 1 or (v < -5 and -1 or 0)
+end
+own.aa.retreat_input = function(cmd)
+    local R = K.retreat
+    R.uf, R.us = R.sign(cmd.forwardmove), R.sign(cmd.sidemove)
+end
+
+own.aa.retreat = function(cmd, lp, class)
+    local R, P = K.retreat, K.RETREAT
     own.aa.retreating = nil
     local mine = origin_of(lp)
     if mine == nil then
@@ -8323,47 +8372,155 @@ own.aa.retreat = function(cmd, lp, class)
     end
     local now, tick_now = realtime(), tickcount()
     local log = on(menu.enabled) and on(menu.debug_log)
-    -- V1.0.103: bu fonksiyon bir sure cagrilmadiysa (oldun, tur bitti, dusman kalmadi: spin) yarim kalan geri cekilme
-    -- atilir; V1.0.102 logunda tur bitince 10 sn sonra "iptal (1486 birim)" yaziyordu.
-    if R.dest ~= nil and now - R.until_t > 0.25 then
-        if log then
-            print(("[%s] dbg geri cekilme bitti: yarida kaldi (oldun ya da tur bitti)"):format(SCRIPT))
-        end
-        R.dest, R.from, R.target = nil, nil, nil
+    -- Bu fonksiyon bir sure cagrilmadiysa (oldun, tur bitti, dusman kalmadi: spin) yarim kalan geri cekilme atilir.
+    if R.dest ~= nil and (now < R.last_call or now - R.last_call > 0.25) then
+        R.clear("yarida kaldi (oldun ya da tur bitti)", nil)
     end
+    R.last_call = now
     local ground = on_ground(lp) and not fd_on() and prop(lp, "m_MoveType") ~= K.MOVETYPE_LADDER
-    local seen = exposure.now or exposure.any
-    -- Siper noktasi: gorus bu tick'te yeniden hesaplandi (2 tick'te bir), kimse kafani gormuyor ve en az 6 tick'tir boyle.
-    if exposure.tick == tick_now then
-        if seen or not ground then
-            R.hidden = nil
-        else
-            R.hidden = R.hidden or tick_now
-            if tick_now - R.hidden >= 6 then
-                R.spot, R.spot_t = mine, now
-            end
+    -- Konum gecmisi: yerdeyken 4 tick'te bir (tablolar yeniden kullanilir).
+    if ground and (tick_now < R.hist_tick or tick_now - R.hist_tick >= P.every) then
+        R.hist_tick = tick_now
+        R.hist_i = R.hist_i % P.keep + 1
+        local h = R.hist[R.hist_i]
+        if h == nil then
+            h = {}
+            R.hist[R.hist_i] = h
         end
+        h.x, h.y, h.z, h.t = mine.x, mine.y, mine.z, now
     end
     local blocked = not on(menu.auto_retreat) or not ground or ai_peek.mode ~= nil or afk.on or afk.key()
+    local seen = exposure.now or exposure.any
+
     -- Yeni aimbot atisi (aim_fire resolver.aim_time / aim_target'i yazar).
     local shot = resolver.aim_time
     if finite(shot) and shot > R.shot then
         R.shot = shot
-        local target = resolver.aim_target
-        local sight = target ~= nil and exposure.sight[target] or nil
-        local target_saw = sight ~= nil and tick_now >= sight.last and tick_now - sight.last <= 16
+        local why = nil
         local sniper = class == "CWeaponSSG08" or class == "CWeaponAWP"
-        if not blocked and sniper and (seen or target_saw) and R.spot ~= nil and now - R.spot_t <= 3 then
-            local dx, dy = R.spot.x - mine.x, R.spot.y - mine.y
-            local dist = sqrt(dx * dx + dy * dy)
-            if dist >= 8 and dist <= 200 then
-                local k = (dist + 12) / dist
-                R.dest = vector(mine.x + dx * k, mine.y + dy * k, R.spot.z)
-                R.from, R.until_t, R.target, R.start = mine, now + 0.6, target, now
-                if log then
-                    print(("[%s] dbg geri cekilme: %d birim geri (atistan sonra goruluyorsun)"):format(SCRIPT, round(dist)))
+        if not on(menu.auto_retreat) or not sniper then
+            why = false -- secenek kapali / baska silah: satir da yazilmaz
+        elseif blocked then
+            why = (not ground and "yerde degilsin / fake duck") or "peek tusu / AI peek / AFK"
+        elseif not trace_available then
+            why = "mermi izi yok"
+        end
+        local list = R.list
+        list.n = 0
+        if why == nil then
+            -- Tehlike listesi: atisin hedefi ve (farkliysa) AA hedefi; canli, dormant degil, goz konumu okunuyor.
+            local target, threat = resolver.aim_target, aa_threat()
+            for _, enemy in ipairs({ target or false, (threat ~= target) and threat or false }) do
+                if enemy and alive(enemy) and not dormant(enemy) then
+                    local eye = eye_of(enemy)
+                    if eye ~= nil then
+                        list.n = list.n + 1
+                        list[list.n] = list[list.n] or {}
+                        list[list.n].ent, list[list.n].eye = enemy, eye
+                    end
                 end
             end
+            if list.n == 0 then
+                why = "hedef olu / gorunmuyor"
+            end
+        end
+        -- O noktaya (z: kafa / gogus yuksekligi) ulasan en buyuk mermi hasari; okunamazsa nil.
+        local function reach(x, y, z)
+            local worst = 0
+            for i = 1, list.n do
+                local e = list[i]
+                local ok, _, damage = pcall(client.trace_bullet, e.ent, e.eye.x, e.eye.y, e.eye.z, x, y, z, true)
+                if not ok or not finite(damage) then
+                    return nil
+                end
+                if damage > worst then
+                    worst = damage
+                end
+            end
+            return worst
+        end
+        -- Kafa ve (kafa temizse) gogus: ikisinin buyugu.
+        local function danger(x, y, z, head)
+            local d = reach(x, y, z + head)
+            if d == nil or d > 0 then
+                return d
+            end
+            return reach(x, y, z + head - 20)
+        end
+        if why == nil then
+            local head_pos = hitbox_of(lp, 0)
+            local head_now = head_pos ~= nil and clamp(head_pos.z - mine.z, 30, 80) or 64
+            local head_stand = max(head_now, P.stand)
+            local crouched = head_now < P.stand - 8
+            local here = reach(mine.x, mine.y, mine.z + head_now)
+            local hp = prop(lp, "m_iHealth")
+            hp = (finite(hp) and hp > 0) and hp or 100
+            if here == nil then
+                why = "mermi izi okunamadi"
+            elseif here <= 0 then
+                why = "burada kafana mermi ulasmiyor"
+            else
+                local pick, pick_stand, pick_d = nil, false, nil
+                local best, best_stand, best_d = nil, false, nil
+                local tried, last = 0, nil
+                for k = 0, P.keep - 1 do
+                    local h = R.hist[(R.hist_i - 1 - k) % P.keep + 1]
+                    -- hist_cut: olmeden / dogmadan onceki noktalar (baska bir yer) kullanilmaz.
+                    if h == nil or h.t == nil or now < h.t or now - h.t > P.window or h.t < R.hist_cut or tried >= P.tries then
+                        break
+                    end
+                    local dx, dy = h.x - mine.x, h.y - mine.y
+                    local dist = sqrt(dx * dx + dy * dy)
+                    local apart = last == nil and huge or sqrt((h.x - last.x) ^ 2 + (h.y - last.y) ^ 2)
+                    if dist >= P.min and dist <= P.max and abs(h.z - mine.z) <= P.level and apart >= P.gap then
+                        tried, last = tried + 1, h
+                        local ds = danger(h.x, h.y, h.z, head_stand)
+                        if ds == nil then
+                            break
+                        end
+                        if ds <= 0 then
+                            pick, pick_stand, pick_d = h, true, 0
+                            break
+                        end
+                        local dc = crouched and danger(h.x, h.y, h.z, head_now) or nil
+                        if dc ~= nil and dc <= 0 then
+                            pick, pick_stand, pick_d = h, false, 0
+                            break
+                        end
+                        local d, st = ds, true
+                        if dc ~= nil and dc < ds then
+                            d, st = dc, false
+                        end
+                        if best == nil or d < best_d then
+                            best, best_stand, best_d = h, st, d
+                        end
+                    end
+                end
+                if pick == nil and best ~= nil and best_d * P.lethal < hp and here * P.lethal >= hp then
+                    pick, pick_stand, pick_d = best, best_stand, best_d
+                end
+                if pick == nil then
+                    why = tried == 0 and "yakinda (8-200 birim, son 3 sn) durdugun baska nokta yok"
+                        or ("%d noktanin hicbiri guvenli degil"):format(tried)
+                else
+                    local dx, dy = pick.x - mine.x, pick.y - mine.y
+                    local dist = sqrt(dx * dx + dy * dy)
+                    local k = (dist + P.extra) / dist
+                    R.dest = vector(mine.x + dx * k, mine.y + dy * k, pick.z)
+                    R.from, R.start, R.until_t, R.target = mine, now, now + P.cap, resolver.aim_target
+                    R.stand = pick_stand
+                    R.in_f, R.in_s = R.uf, R.us
+                    if log then
+                        print(("[%s] dbg geri cekilme: %d birim geri, %s, %s (burada kafana %d hasar ulasiyor, %d rakip)"):format(
+                            SCRIPT, round(dist), pick_stand and "ayakta" or "egik",
+                            pick_d <= 0 and "guvenli nokta" or ("zayif nokta (kafana %d)"):format(round(pick_d)),
+                            round(here), list.n))
+                    end
+                end
+            end
+        end
+        if why and log then
+            print(("[%s] dbg geri cekilme yok: %s"):format(SCRIPT, why))
         end
     end
     if R.dest == nil then
@@ -8372,15 +8529,14 @@ own.aa.retreat = function(cmd, lp, class)
     local dx, dy = R.dest.x - mine.x, R.dest.y - mine.y
     local dist = sqrt(dx * dx + dy * dy)
     local target_gone = R.target == nil or not alive(R.target)
-    local done = (blocked and "iptal") or (now > R.until_t and "sure doldu") or (dist < 6 and "noktaya varildi")
-        or (target_gone and not seen and "hedef oldu, kimse gormuyor") or nil
+    local changed = (R.uf ~= R.in_f or R.us ~= R.in_s) and (R.uf ~= 0 or R.us ~= 0)
+    local done = (blocked and "iptal (zipladin / peek tusu)") or (now > R.until_t and "sure doldu")
+        or (dist < 6 and "noktaya varildi")
+        or (now - R.start >= 0.4 and weapon_ready(lp, P.ready) and "silah hazir")
+        or (target_gone and not seen and "hedef oldu, kimse gormuyor")
+        or (changed and "sen yon degistirdin") or nil
     if done then
-        if log and R.from ~= nil then
-            local gx, gy = mine.x - R.from.x, mine.y - R.from.y
-            print(("[%s] dbg geri cekilme bitti: %s (%d birim gidildi, %.2f sn)"):format(SCRIPT, done, round(sqrt(gx * gx + gy * gy)),
-                max(0, now - (R.start or now))))
-        end
-        R.dest, R.from, R.target = nil, nil, nil
+        R.clear(done, mine)
         return
     end
     local view = view_yaw(cmd)
@@ -8390,11 +8546,18 @@ own.aa.retreat = function(cmd, lp, class)
     local angle = math.rad(math.deg(atan2(dy, dx)) - view)
     local speed = dist > 12 and 450 or dist * 30
     local forward, side = math.cos(angle) * speed, -math.sin(angle) * speed
+    local stand = R.stand
     pcall(function()
         cmd.forwardmove, cmd.sidemove = forward, side
         cmd.in_forward, cmd.in_back = forward > 1 and 1 or 0, forward < -1 and 1 or 0
         cmd.in_moveright, cmd.in_moveleft = side > 1 and 1 or 0, side < -1 and 1 or 0
+        cmd.in_speed = 0
+        if stand then
+            cmd.in_duck = 0
+        end
     end)
+    -- GameSense'in slow motion'u hareketi kismasin (quick stop: bkz. resolver.quick_stop).
+    override("slowwalk", false)
     own.aa.retreating = true
 end
 
@@ -8494,6 +8657,7 @@ local function tick_aa(cmd, lp, choked, move_state, class, aim_target)
     if on(menu.air_duck) and not on_ground(lp) and seen_by_enemy() and prop(lp, "m_MoveType") ~= K.MOVETYPE_LADDER then
         pcall(function() cmd.in_duck = 1 end)
     end
+    own.aa.retreat_input(cmd)
     own.aa.move(cmd, lp, class)
     own.aa.retreat(cmd, lp, class)
     sample_exploit(state)
@@ -9101,6 +9265,23 @@ listen("weapon_fire", protect("weapon_fire", function(e)
     local lp = local_player()
     if lp ~= nil and userid_index(e.userid) == lp then
         own.last_shot = realtime()
+    end
+end))
+
+-- V1.0.104: olunce yarim kalan geri cekilme hemen kapatilir (ezilen quick stop / slow motion ayarlari geri gelir).
+-- Olum ve dogus konum gecmisini de keser (eski yerdeki noktalara donulmez).
+listen("player_death", protect("geri cekilme death", function(e)
+    local lp = local_player()
+    if lp ~= nil and userid_index(e.userid) == lp then
+        K.retreat.clear("oldun", nil)
+        K.retreat.hist_cut = realtime()
+    end
+end))
+listen("player_spawn", protect("geri cekilme spawn", function(e)
+    local lp = local_player()
+    if lp ~= nil and userid_index(e.userid) == lp then
+        K.retreat.clear("yeniden dogdun", nil)
+        K.retreat.hist_cut = realtime()
     end
 end))
 
@@ -12693,49 +12874,52 @@ K.xp.init = function()
         -- iyi taraf kalir (fair), bekci can basina kill belirgin duserse erken keser.
         -- Atistan sonraki surgu: olumlerin %30'u kendi atisindan sonraki 1.25 sn'de; peek tusuyla (geri donus) K/D 1.53,
         -- tussuz 0.84.
-        -- V1.0.101: retreat_on'un ilk hali gorus bir tick kesilince birakiyordu (bkz. own.aa.retreat); duzeltilmis hali
-        -- yeni adla sifirdan olculur (eski sayim karistirilmaz).
-        { id = "retreat2", lane = "hareket", kind = "kpl", min = 40, cap = 2, fair = true, set = { auto_retreat = true },
-            name = "scout / AWP atisindan sonra goruluyorsan siperinin arkasina geri cekil (0.6 sn)" },
+        -- V1.0.104: retreat_on / retreat2 (V1.0.99-103) listeden cikti. retreat2: 36 / 35 can, 13 / 22 kill (z +1.6), ama
+        -- B kolunda geri cekilme 16 uygun atisin 2'sinde basladi ve 8 birim gitti: iki kol fiilen ayniydi, fark tesaduf.
+        -- Yeni mekanizma (bkz. own.aa.retreat: konum gecmisi + mermi hasarina gore guvenli nokta, ayakta, surgu bitene
+        -- kadar) yeni adla sifirdan olculur. Kontrolu senden aldigi icin beraberlikte eski ayar kalir (fair yok): ancak
+        -- can basina kill belirgin artarsa kabul edilir.
+        { id = "retreat3", lane = "hareket", kind = "kpl", min = 40, cap = 3, set = { auto_retreat = true },
+            name = "scout / AWP atisindan sonra son guvenli noktaya kos (surgu bitene kadar, ayakta)" },
         -- Hava: K/D 0.26 (yerde 1.11); havadaki olumlerin cogunda silah hazirdi (jump scout).
-        { id = "jump_block", lane = "hava", kind = "kpl", min = 40, cap = 2, fair = true,
+        -- V1.0.104: fair kaldirildi (jump_block, body70, duel_hc70, unsafe_head): bunlar senin girdini ya da kuralini
+        -- degistiriyor; fark cikmazsa (z < 1) eski ayar kalir. Onceden "ornek dolunca iyi taraf" (z >= 0) idi, yani
+        -- etkisiz bir ozelligin yari yariya kalici olma ihtimali vardi.
+        { id = "jump_block", lane = "hava", kind = "kpl", min = 40, cap = 2,
             set = { no_jump_seen = true, no_jump_all = true },
             name = "gorulurken / gorulmek uzereyken ziplama yok (jump scout dahil)" },
         -- V1.0.100 (kullanici onayi: "evet"): 4 logda rakip 0.4 sn'den uzun vurulabilirken ates etmedigin 102 anin 81'inde
         -- sebep Min. damage 100 (kafa kapali, govde oldurmuyor). Hazir secenek: biri kafani goruyorken hedefin kafasi
         -- olduremiyor ama gogsu 70+ aliyorsa Min. damage gecici 70. MD 100 kuralinin tek deneyle olculen istisnasi;
         -- can basina kill ile, kotu cikarsa kapanir (bekci erken keser).
-        { id = "body70", lane = "atis", kind = "kpl", min = 40, cap = 2, fair = true, set = { exposed_body = true },
+        { id = "body70", lane = "atis", kind = "kpl", min = 40, cap = 2, set = { exposed_body = true },
             name = "biri seni goruyorken govde 70+ ise Min. damage gecici 70 (MD 100 istisnasi)" },
         -- V1.0.102 (istek: "erken sikmam lazim"): 5 logda hedef vurulabilir olduktan sonra atisa kadar medyan 0.17 sn,
         -- ortalama 0.31; atislarin %54'u 0.15 sn'den sonra. Olumlerin %26'sinda rakip seni gordukten 0.2 sn icinde sikti.
         -- Seni goren biri varken scout tabani 90 yerine 70: aimbot durmayi daha az bekler. Can basina kill ile.
-        { id = "duel_hc70", lane = "koruma", kind = "kpl", min = 40, cap = 2, fair = true, set = { duel_hc = 70 },
+        { id = "duel_hc70", lane = "koruma", kind = "kpl", min = 40, cap = 2, set = { duel_hc = 70 },
             name = "seni goren biri varken scout hit chance tabani 70 (simdi 90): daha erken atis" },
-        -- V1.0.102 (istek: "resolver'i destekle"): scout / AWP'de hic iska olmadan da Prefer safe point (V1.0.47, gozlemle
-        -- eklendi, hic A / B olculmedi). Safe point resolver'in butun acilarinda isabet eden noktayi secer; kapali kolda
-        -- noktayi GameSense kendisi secer. Senin Prefer safe point ayarin aciksa iki kol ayni olurdu: o zaman bekler.
-        { id = "sp_floor_off", lane = "def", kind = "kps", min = 30, gate = true, set = { sniper_sp = false },
-            needs = function() return user_value("prefer_safe") ~= true end,
-            name = "scout / AWP'de iska olmadan Prefer safe point yok (GameSense noktayi kendi secer)" },
+        -- V1.0.104: sp_floor_off (scout'ta iska olmadan Prefer safe point yok) listeden cikti: senin SSG 08 ayarinda Prefer
+        -- safe point zaten acik (iki kol ayni), ustelik Avoid unsafe hitboxes'ta Head / Chest / Stomach varken Prefer
+        -- safe point o bolgelerde bir sey degistirmiyor. Kosulu o an menude secili silah grubuna gore okundugu icin
+        -- kulvari canlar arasinda bir calistirip bir bekletiyordu (V1.0.103 logu: 52 canin 7'sinde unsafe_head
+        -- olculemedi: 2'sinde bu aday calisti, 5'inde kulvar bos kaldi).
         -- V1.0.103 (V1.0.102 logu): senin config'inde scout icin Avoid unsafe hitboxes = Head + Chest + Stomach; kafasi
         -- desync yuzunden "guvenli" olmayan rakibe hic sikilmiyor. Istek: "erken sikayim, ince yerlerden vurabileyim".
         -- B kolunda scout / AWP'de bu listeden sadece Head cikar. Can basina kill ile (hiz mi isabet mi, ikisini birden
         -- olcer). Senin listende Head yoksa iki kol ayni: bekler.
-        { id = "unsafe_head", lane = "def", kind = "kpl", min = 40, cap = 2, fair = true, set = { unsafe_head = true },
-            needs = function()
-                local user = refs.avoid_unsafe ~= nil and user_value("avoid_unsafe") or nil
-                if type(user) ~= "table" then
-                    return false
-                end
-                for _, v in ipairs(user) do
-                    if v == "Head" then
-                        return true
-                    end
-                end
-                return false
-            end,
+        -- V1.0.104: kosul artik scout / AWP elindeyken (o silah grubunun) okunan listene bakar (bkz. resolver.unsafe_head:
+        -- K.xp.user_unsafe_head); bilinene kadar bekler.
+        { id = "unsafe_head", lane = "def", kind = "kpl", min = 40, cap = 2, set = { unsafe_head = true },
+            needs = function() return K.xp.user_unsafe_head == true end,
             name = "scout / AWP'de guvensiz kafa noktasina da sik (Avoid unsafe hitboxes'tan Head cikar)" },
+        -- V1.0.104: hider_off (atis basina kill ile) "fark yok" diye reddedildi: 91 atis 43 kill / 103 atis 53 kill (%47 /
+        -- %51, z +0.6), ama can basina kill 0.48 / 0.58 (z +1.7): kural atisin isabetini degil, kac oldurucu atis
+        -- yapabildigini degistiriyor (ext_off ve cap_off2'deki gibi; oldurmeyen govde atisindan sonraki 2 sn'de olum
+        -- %57). cap_off -> cap_off2'deki kuralla: eski sayim kullanilmaz, can basina kill ile sifirdan olculur.
+        -- Beraberlikte kural kapali kalir (fair): kapali hali senin Min. damage 100 kuralinin saf hali.
+        { id = "hider_off2", lane = "atis2", kind = "kpl", min = 40, cap = 2, fair = true, set = { hider_body = false },
+            name = "kafa saklayana govde kurali kapali (can basina kill ile yeniden)" },
         { id = "peek_real", lane = "peek", kind = "peek", min = 20, set = { peek_real = true },
             name = "AI peek sadece gercek kayitta baslar (rakip defensive'deyken yola cikmaz)" },
         -- V1.0.93: roll. needs: sadece Home'dan roll'u actiysan olculur (kapaliyken iki kol ayni olurdu; motor roll'u
