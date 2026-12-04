@@ -186,7 +186,7 @@ local function nykle_main()
 
 local SCRIPT = "Nykle.win"
 -- Her guncellemede artar; yuklenince konsola yazilir ki hangi surumun calistigi belli olsun.
-local VERSION = "1.0.105"
+local VERSION = "1.0.106"
 -- V1.0.41 (istek): log dosyasi her yeni surumde sifirdan baslar; dosyada bu surumun yukleme satiri yoksa eski
 -- oturumlar atilir (karisik olmasin).
 -- V1.0.55: hangi surumun dosyasi oldugu veritabaninda da tutulur (uzun bir oturumda yukleme satiri 1 MB / 13000 satir
@@ -12852,7 +12852,8 @@ K.xp.init = function()
         -- V1.0.95 (V1.0.94 logu: yer, hava, atis, atis2 kulvarlari bosaldi). Yeni adaylar, hepsi hic A / B olculmemis
         -- salterler. O oturumda yenen 143 isabetin 92'si Peek'te (%57 kafa), 33'u havada (%70 kafa); 35 iskanin
         -- 32'si "correction".
-        { id = "fs_contact", lane = "yer", kind = "harm", min = 40, set = { fs_contact = true },
+        -- V1.0.106: iki oturumda ret (fark yok); birinci karar kaydedilmeden oyun kapanmisti: hazir karar A.
+        { id = "fs_contact", lane = "yer", kind = "harm", min = 40, set = { fs_contact = true }, preset = "A",
             name = "ilk temasta freestanding yonu ters cevrilir" },
         { id = "air_duck", lane = "hava", kind = "airharm", min = 25, cap = 2, fair = true, set = { air_duck = true },
             name = "havada gorulunce egil (havada yenen isabetin %70'i kafa)" },
@@ -12864,7 +12865,9 @@ K.xp.init = function()
         -- (V1.0'dan beri). Topluluktaki "defensive AA": defensive tick'lerinde pitch yukari + rastgele yaw (luasense
         -- "Pitch up" + "Random yaw" 69-169 derece). Paylasilan ayarlarda jitter gecikmesi en cok 2 tick (%39; 1 tick %32).
         -- Ikisi de once A / B olculur, kazanan kalir.
-        { id = "peek_defaa", lane = "peekaa", kind = "harm", min = 40,
+        -- V1.0.106 (V1.0.105 logu): KABUL (zarar 0.56 -> 0.48, 106 / 104 can, z +1.6; can basina kill z +1.3). Hazir
+        -- karar B: oyun kaydetmeden kapanirsa karar kaybolmasin (V1.0.103'un son oturumunda oyle oldu).
+        { id = "peek_defaa", lane = "peekaa", kind = "harm", min = 40, preset = "B",
             states = { Peek = { hidden_pitch = "Up", hidden_yaw = "Random" } },
             name = "Peek'te defensive AA (defensive tick'lerinde pitch yukari + rastgele yaw)" },
         -- V1.0.98: gecikme adayi kendi kulvarinda, peek_defaa ile ayni anda (iki ayri ayar; kulvarlar birbirine dik,
@@ -12881,7 +12884,11 @@ K.xp.init = function()
         -- Yeni mekanizma (bkz. own.aa.retreat: konum gecmisi + mermi hasarina gore guvenli nokta, ayakta, surgu bitene
         -- kadar) yeni adla sifirdan olculur. Kontrolu senden aldigi icin beraberlikte eski ayar kalir (fair yok): ancak
         -- can basina kill belirgin artarsa kabul edilir.
-        { id = "retreat3", lane = "hareket", kind = "kpl", min = 40, cap = 3, set = { auto_retreat = true },
+        -- V1.0.106 (V1.0.105 logu): KABUL (belirgin daha iyi). 40 / 40 can, 30 -> 52 kill (z +2.4); can suresi medyan
+        -- 7.5 -> 12 sn, dakikada kill 3.99 -> 5.29, dakikada olum 5.3 -> 4.1. Geri cekilme 98 uygun atisin 37'sinde
+        -- basladi (eskisi 16'da 2). Not: oldurmeyen atistan sonraki 2 sn'de olum B kolunda daha yuksek (%58 / %37, 39 /
+        -- 27 atis); toplam sonuc yine B lehine. Hazir karar B (kaybolmasin).
+        { id = "retreat3", lane = "hareket", kind = "kpl", min = 40, cap = 3, set = { auto_retreat = true }, preset = "B",
             name = "scout / AWP atisindan sonra son guvenli noktaya kos (surgu bitene kadar, ayakta)" },
         -- V1.0.105: dort aday veriyle (z esigi beklenmeden) listeden cikarildi. Bunlar B kolunda oyunu kotulestiriyordu;
         -- ayni anda calistiklari icin canlarin cogunda en az biri acikti (son 3 log, 62 can: dordunden 0-1'i acikken
@@ -13134,6 +13141,7 @@ K.xp.init = function()
         if verdict ~= nil then
             local text = xp.text(c)
             st.st = verdict
+            xp.verdict_dirty = true
             local outcome = verdict == "B" and "KABUL, kalici" or "RED, eski ayar kalir"
             if c.advise then
                 -- Ayar degismez; salter kullanicinin.
@@ -13195,6 +13203,7 @@ K.xp.init = function()
         xp.s, xp.cur, xp.lifec, xp.life, xp.pk, xp.count = {}, {}, nil, 0, nil, 0
         xp.apply()
         xp.save()
+        xp.flush()
         print(("[%s] deney sonuclari silindi: butun adaylar bastan olculecek"):format(SCRIPT))
     end
 
@@ -13257,6 +13266,20 @@ K.xp.init = function()
             end
         end
         xp.save()
+        -- V1.0.106: GameSense veritabanini diske ancak oyun duzgun kapaninca yaziyor; V1.0.103'un son oturumunda (31 can,
+        -- 2 karar) oyun kaydetmeden kapandi ve hepsi kayboldu. Karar ciktiginda ve 5 canda bir diske yazilir (can sonu:
+        -- DM'de olunce, round sunucusunda round bitince).
+        if xp.verdict_dirty or xp.count % 5 == 0 then
+            xp.flush()
+        end
+    end
+
+    xp.flush = function()
+        xp.verdict_dirty = false
+        local ok, flush = pcall(function() return database.flush end)
+        if ok and type(flush) == "function" then
+            pcall(flush)
+        end
     end
 
     xp.begin = function()

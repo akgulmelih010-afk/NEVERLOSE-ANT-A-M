@@ -720,6 +720,28 @@ Logda görülen diğer şeyler (değişiklik yok, ölçülecek):
 
 FPS araştırmasında elenenler (34 ajan, şüpheci kontrolü): `r_drawparticles` / `r_drawdecals` / `r_drawbeams` 0 (duman, molotof ve mermi izi bilgisini siler), `mat_queue_mode`, `fps_max`, `cl_detail_max_sway` (etkisiz ya da zararlı); diğer tick içi önbellek önerileri ölçülebilir kazanç getirmediği için yapılmadı. Asıl FPS kazancı zaten açık olan FPS boost listesinden geliyor.
 
+**V1.0.106** (V1.0.105 logu: 21 dk DM, dm_hvh_fysnow_bc. **85 kill / 85 ölüm**, K/D 1.00. Hata satırı yok.)
+
+| Deney | Sonuç | Veri |
+|---|---|---|
+| `retreat3` (scout / AWP atışından sonra güvenli noktaya koş) | **KABUL** | 40 / 40 can, kill 30 → 52 (z +2.4). Can süresi medyan 7.5 → 12 sn, dakikada kill 3.99 → 5.29, dakikada ölüm 5.3 → 4.1. 98 uygun atışın 37'sinde başladı (eskisi 16'da 2). |
+| `peek_defaa` (Peek'te defensive AA: pitch yukarı + rastgele yaw) | **KABUL** | Yenen zarar 0.56 → 0.48 (106 / 104 can, z +1.6). |
+| `fs_contact` | RED | İkinci kez fark yok (zarar 0.50 / 0.54). |
+| `unsafe_head` | sürüyor | A 48 can 37 kill, B 49 can 52 kill (z +1.5); can başına atış 1.12 → 1.64. |
+
+İzlenecek: `retreat3`'ün B canlarında öldürmeyen atıştan sonraki 2 sn'de ölüm daha yüksek (%58 / %37, 39 / 27 atış). Toplam sonuç yine B lehine; geri çekilme başlamayan 27 atışta "hiçbir nokta güvenli değil", 21'inde zaten gerek yok (kafana mermi ulaşmıyor).
+
+**Kaybolan veri bulundu:** V1.0.103'ün son oturumu (31 can, 2 karar) kaydedilmemiş; iki yüklemede de "942 can ölçüldü" yazıyor. GameSense veritabanını diske ancak oyun düzgün kapanınca yazıyor.
+
+| Ne | Neden |
+|---|---|
+| Deney kayıtları diske yazılır (`database.flush`): karar çıkınca, her 5 sayılan canda bir ve "Reset experiment results"ta | Oyun çökse ya da kapatılsa en fazla 4 can kaybolur, karar kaybolmaz. Yazma ölüm anında olur (oynarken takılma yok). |
+| Hazır karar: `retreat3` ve `peek_defaa` kabul, `fs_contact` ret | Bu oturumun kararları kaydedilmeden oyun kapandıysa yeniden ölçülmesin. |
+
+Şu an çalışan deney: `unsafe_head` (diğer kulvarlar bitti).
+
+Test: 437 kontrol.
+
 **V1.0.105** (istek: "uzun sohbette kendi koyduğun kurallar seni sabote ediyor olabilir, hepsini tart"). Kurallar veriye karşı tek tek kontrol edildi.
 
 **Bizi yavaşlatan kural:** "her şey deney motorundan geçer, tek ölçü can başına kill, eşik dolmadan karar yok". Can başına kill çok oynak olduğu için kötü adaylar yüzlerce can çalışmaya devam ediyordu ve aynı anda 8 deney vardı. Son 3 logda (62 can) zayıf dört deneyden 0–1'i açıkken K/D 1.62, 2'si açıkken 0.93, 3–4'ü açıkken 0.45 (bu dördü kötü göründükleri için seçildi, fark abartılı okunur; yön açık).

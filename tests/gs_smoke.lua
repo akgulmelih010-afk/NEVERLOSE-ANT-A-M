@@ -399,6 +399,9 @@ local db = { nykle_win_gs_memory = { version = 1, phase_v = 2, brute = {}, resol
 local database = {}
 function database.read(key) return db[key] end
 function database.write(key, v) db[key] = v end
+-- V1.0.106: GameSense database.flush (veritabanini diske yazar); kac kez cagrildigi sayilir.
+W.flushes = 0
+function database.flush() W.flushes = W.flushes + 1 end
 
 local plist_store = {}
 local PL_DEFAULT = { ["Override safe point"] = "-", ["Override prefer body aim"] = "-", ["Force body yaw"] = false,
@@ -474,7 +477,7 @@ end
 setfenv(fn, env)
 local ok, run_err = pcall(fn)
 check(ok, "yuklendi: " .. tostring(run_err))
-check(printed("V1.0.105 (GameSense edition) yuklendi") ~= nil, "surum satiri V1.0.105")
+check(printed("V1.0.106 (GameSense edition) yuklendi") ~= nil, "surum satiri V1.0.106")
 do
     local px, py, ps = find_ref("  » Panel position X"), find_ref("  » Panel position Y"), find_ref("  » Panel size")
     check(px ~= nil and px.value == 500 and py.value == 620 and ps.value == 160,
@@ -499,8 +502,15 @@ check(#errs == 0, "yuklenirken hata yok" .. (#errs > 0 and (": " .. errs[1]) or 
 do
     local xp_ref = find_ref("Experiments (auto A/B test per life, keeps what wins)")
     check(xp_ref ~= nil and xp_ref.value == true, "V1.0.81: deney motoru varsayilan acik")
-    check(printed("deney motoru: yer: peek_static, exploit: sniper_hs, def: force_off, hareket: cap_off2, koruma: fs_auto_off, hava: air_def2, atis: hc70, atis2: lowhp_off, peek: bitti, roll: bekliyor, peekaa: peek_defaa, peekgec: peek_delay2 | kalici: yok (0 can olculdu)") ~= nil,
-        "V1.0.81: yukleme satiri ilk adaylari yazar (V1.0.98: 11 kulvar + roll bekliyor)")
+    local load_line = printed("deney motoru: ")
+    check(load_line ~= nil and load_line:find("deney motoru: yer: peek_static, exploit: sniper_hs, def: force_off, hareket: cap_off2, koruma: fs_auto_off, hava: air_def2, atis: hc70, atis2: lowhp_off, peek: bitti, roll: bekliyor, peekaa: bitti, peekgec: peek_delay2 | kalici: peek_defaa, retreat3 (0 can olculdu)", 1, true) ~= nil,
+        "V1.0.81: yukleme satiri ilk adaylari yazar (V1.0.98: 11 kulvar + roll bekliyor; V1.0.106: peek_defaa ve retreat3 hazir kararla kalici) ["
+        .. tostring(load_line) .. "]")
+    -- V1.0.106: V1.0.105 logundaki kararlar hazir karar: oyun veritabanini kaydetmeden kapansa da kaybolmaz.
+    check(printed("deney: peek_defaa hazir kararla kabul edildi") ~= nil and printed("deney: retreat3 hazir kararla kabul edildi") ~= nil
+        and printed("deney: fs_contact hazir kararla reddedildi") ~= nil,
+        "V1.0.106: peek_defaa ve retreat3 hazir kararla kabul, fs_contact hazir kararla ret")
+    check(W.flushes == 0, "V1.0.106: yuklemede veritabani diske yazilmaz (" .. W.flushes .. ")")
     -- V1.0.105: body70 adayi listeden cikti (veri: Min. damage 100 kurali dogru); secenek duruyor, varsayilan kapali.
     local eb = find_ref("  » Body 70+ while an enemy sees you")
     check(eb ~= nil and eb.value == false, "V1.0.105: 'Body 70+ while an enemy sees you' secenegi duruyor, varsayilan kapali")
@@ -509,6 +519,11 @@ do
         "V1.0.105: peek_real hazir kararla reddedildi (yukleme satirinda peek: bitti)")
     check(printed("atlandi (menude salteri yok)") == nil,
         "V1.0.96: butun adaylarin ayarlari menude var (peek_defaa / peek_delay2 Peek durumunun ogelerini bulur)")
+    -- V1.0.106: kabul edilen aday deney motoru kapaliyken de uygulanir; eski testler (geri cekilme, Peek AA) hazir
+    -- kararlardan etkilenmesin diye sonuclar burada silinir (hazir kararlar lua yeniden yuklenene kadar gider).
+    local reset_ref = find_ref("Reset experiment results")
+    if reset_ref ~= nil and type(reset_ref.value) == "function" then reset_ref.value() end
+    check(W.flushes == 1, "V1.0.106: 'Reset experiment results' veritabanini hemen diske yazar (" .. W.flushes .. ")")
     if xp_ref ~= nil then xp_ref.value = false end
 end
 
@@ -2715,7 +2730,7 @@ errs = errors_since(before)
 check(#errs == 0, "kapanis hatasiz" .. (#errs > 0 and (": " .. errs[1]) or ""))
 check(righthand.value == 1, "kapanista cl_righthand senin degerine doner (" .. tostring(righthand.value) .. ")")
 check(files["nykle_log.txt"] ~= nil and files["nykle_log.txt"]:find("ESKI OTURUM", 1, true) == nil
-    and files["nykle_log.txt"]:find("V1.0.105 (GameSense edition) yuklendi", 1, true) ~= nil,
+    and files["nykle_log.txt"]:find("V1.0.106 (GameSense edition) yuklendi", 1, true) ~= nil,
     "V1.0.41: yeni surumde log dosyasi sifirdan (eski surumun oturumu atildi) [" .. tostring(files["nykle_log.txt"]):sub(1, 200) .. "]")
 check(aspect.value == 0 and sky.value == 1 and notify.value == 8, "V1.0.35: kapanista aspect ratio, r_3dsky ve con_notifytime senin degerine doner ("
     .. tostring(aspect.value) .. ", " .. tostring(sky.value) .. ", " .. tostring(notify.value) .. ")")
@@ -2770,8 +2785,10 @@ do
         reset_ref.value()
         n = 0
     end
+    local fl_reset = W.flushes
     fresh()
     check(printed("deney sonuclari silindi", start) ~= nil, "V1.0.81: sifirlama satiri")
+    check(W.flushes == fl_reset + 1, "V1.0.106: sifirlama veritabanini diske yazar")
     -- "deney: can N | yer peek_static B | ..." -> { peek_static = "B", ["@yer"] = "peek_static", ... }
     local function arms_of(line)
         local arms = {}
@@ -2838,6 +2855,7 @@ do
     -- birbirinin olcusune yanlilik katmaz.
     do
         local lanes = {}
+        local fl_empty = W.flushes
         for _ = 1, 32 do
             local _, arms = life()
             for key, id in pairs(arms) do
@@ -2868,6 +2886,8 @@ do
         check(#names == 11 and halves and blocks, "V1.0.98: 11 kulvarin her biri 32 canda 16 A + 16 B, her blokta birer kez ("
             .. #names .. " kulvar, yer " .. tostring(lanes["@yer"]) .. ")")
         check(pairs_ok, "V1.0.90: her kulvar cifti 32 canda tam 16 kez ayni kolda (kulvarlar birbirine dik; sapan " .. worst .. ")")
+        -- V1.0.106: kararsiz 32 canda veritabani 5 canda bir diske yazilir (5, 10, ..., 30. can = 6 kez).
+        check(W.flushes - fl_empty == 6, "V1.0.106: 32 kararsiz canda 6 kez diske yazildi (" .. (W.flushes - fl_empty) .. ")")
         fresh()
     end
 
@@ -2875,7 +2895,9 @@ do
     -- olculur (kol o canin satirindan okunur).
     local by_before = by_menu ~= nil and by_menu.value or nil
     local seq, pr, bullets_dt, line1 = {}, { peek_static = {}, sniper_hs = {} }, 0, nil
+    local fl_life = {}
     for i = 1, 16 do
+        local fl_before = W.flushes
         local line, arms = life(function(arms)
             if i <= 6 then
                 local r = { probe() }
@@ -2891,10 +2913,15 @@ do
             if arms.sniper_hs == "A" then bullets_dt = bullets_dt + 5 end
         end)
         line1 = line1 or line
+        fl_life[i] = W.flushes - fl_before
         for id, arm in pairs(arms) do
             if id:sub(1, 1) ~= "@" then seq[id] = (seq[id] or "") .. arm end
         end
     end
+    -- V1.0.106: karar ciktigi can (16, 5'in kati degil) hemen diske yazilir; 4. can yazilmaz, 5. can yazilir.
+    check(fl_life[16] == 1 and fl_life[4] == 0 and fl_life[5] == 1,
+        "V1.0.106: karar ciktiginda ve 5 canda bir veritabani diske yazilir (can 4 / 5 / 16: " .. tostring(fl_life[4]) .. " / "
+        .. tostring(fl_life[5]) .. " / " .. tostring(fl_life[16]) .. ")")
     check(line1:find("yer peek_static %u | exploit sniper_hs %u | def force_off %u | hareket cap_off2 %u | koruma fs_auto_off %u | hava air_def2 %u | atis hc70 %u | atis2 lowhp_off %u | peek peek_real %u") ~= nil,
         "V1.0.92: 9 kulvar ayni anda, her birinde ilk aday (" .. line1 .. ")")
     -- Denge: her aday 16 canda 8 A + 8 B ve her iki canlik blokta birer kez.
