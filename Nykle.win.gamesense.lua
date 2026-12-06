@@ -186,7 +186,7 @@ local function nykle_main()
 
 local SCRIPT = "Nykle.win"
 -- Her guncellemede artar; yuklenince konsola yazilir ki hangi surumun calistigi belli olsun.
-local VERSION = "1.0.107"
+local VERSION = "1.0.108"
 -- V1.0.41 (istek): log dosyasi her yeni surumde sifirdan baslar; dosyada bu surumun yukleme satiri yoksa eski
 -- oturumlar atilir (karisik olmasin).
 -- V1.0.55: hangi surumun dosyasi oldugu veritabaninda da tutulur (uzun bir oturumda yukleme satiri 1 MB / 13000 satir
@@ -1666,6 +1666,9 @@ menu.afk            = grp.peek_raw:switch("AFK mode (AI peek here + strafe, full
 -- V1.0.71 (istek: "oto afk varsayilan acik kalsin, afk kalirsam afk modu acilsin"): varsayilan ACIK; kayitli config'te
 -- kapaliysa ilk yuklemede bir kez acilir (nykle_win_gs_afkauto71).
 menu.afk_auto       = grp.peek_raw:switch("  » Auto AFK (no input 8 s after spawn)", true)
+-- V1.0.108 (istek: "quick peek tusunu arada sirada kendin de devreye sokabilirsin"): kendiliginden AI peek (bkz. ai_peek,
+-- "kendiliginden"). Deney motorunun adayi (peek_self); varsayilan kapali, motor acip kapatir.
+menu.peek_self      = grp.peek_raw:switch("AI peek by itself while you stand hidden (scout / AWP, no key)", false)
 -- V1.0.66: varsayilan ACIK, izlenmeyen grupta (bkz. resolver.quick_stop).
 menu.qs_early       = grp.peek_raw:switch("Quick stop: Early for scout / AWP", true)
 menu.anti_peek      = grp.defensive:switch("Defensive vs enemy peeks", true)
@@ -1742,6 +1745,10 @@ menu.head_only      = grp.resolver:switch("Head unless body kills (snipers)", tr
 -- vurulabilirdi; 369 kafa olumunun 183'unde hic ates edilmemisti. Istek Min. damage 100 kalsin oldugu icin
 -- varsayilan KAPALI: acarsan biri kafani gorurken ve kafa olduremezken govde 70+ icin Min. damage gecici 70.
 menu.exposed_body   = grp.resolver:switch("  » Body 70+ while an enemy sees you", false, function() return on(menu.head_only) end)
+-- V1.0.108 (istek: "deneyebilirsin"): siperli govde atisi (bkz. K.cover.rule). Yukaridaki secenegin siper sartli hali:
+-- govde 70+ aliyor ama oldurmuyor, aimbot kafaya sikmadi ve yakininda guvenli nokta var -> Min. damage gecici 70, atistan
+-- sonra sipere donus zorunlu. Deney motorunun adayi (cover_body); varsayilan kapali, motor acip kapatir.
+menu.cover_body     = grp.resolver:switch("  » Body 70+ when cover is near (then run to it)", false, function() return on(menu.head_only) end)
 -- V1.0.26: scout DT iki mermi atar; govde 86 x 2 >= can ise cift oldurucudur, kafa beklenmez (bkz. apply_body_aim).
 -- V1.0.45: geri geldi. V1.0.34'te "ikinci mermi yok" diye kaldirilmisti; ama V1.0.30-33'te 9 cift govde atisinin 7'si
 -- oldurmeyle bitti (ikinci scout atisi ~1 sn sonra 8-27 canli dusmana), duello ortalamasi %51. Kaldirirken ornek
@@ -2489,7 +2496,8 @@ do
         end
         -- Peek Assist tusu basili: sadece gercekten peek atarken (hareket ediyorsun ya da AI peek yuruyor /
         -- noktada bekliyor) Peek. Dururken tus basili olsa da durusun AA'si kalir (V1.0).
-        if (afk.key() and (motion.moving or exposure.peeking ~= nil)) or (afk.on and exposure.peeking ~= nil) then
+        -- V1.0.108: exposure.peeking sadece AI peek yururken / noktada beklerken dolu (tus, AFK ya da kendiliginden).
+        if (afk.key() and motion.moving) or exposure.peeking ~= nil then
             return "Peek"
         end
         -- Hareket ederken tehdidin gorus alanina girmek = peek.
@@ -5508,7 +5516,30 @@ do
                 end
             end
         end
+        -- V1.0.108: siperli govde atisi (bkz. K.cover.rule): kosullar saglaninca Min. damage gecici 70. Govdesi oldurmeyen
+        -- rakiplerde govde tercihi kapatilir: kafa vurulabiliyorsa aimbot kafayi secer, 70'lik govde ancak kafa yokken.
+        local cover_md = false
+        if K.cover ~= nil and scope ~= nil and on(menu.head_only) and info ~= nil and info[4] and target ~= nil
+            and not target_lethal and not knife_md and not zeus_near and not md_override and not pair_md and not body_md
+            and not ext_md and (not finite(user_md) or user_md > K.COVER.value) then
+            cover_md = K.cover.rule(lp, target, chest_damage(lp, target, info, true))
+            if cover_md then
+                min_damage = K.COVER.value
+                if not user_force then
+                    for _, enemy in ipairs(enemy_list()) do
+                        local ehp, own_plist = prop(enemy, "m_iHealth"), plist_user(enemy, PL.BODY)
+                        if (own_plist == nil or own_plist == "-") and finite(ehp)
+                            and ehp > chest_damage(lp, enemy, info, enemy == target) then
+                            plist_override(enemy, PL.BODY, "Off")
+                        end
+                    end
+                end
+            end
+        elseif K.cover ~= nil then
+            K.cover.since = nil
+        end
         current.head_only = min_damage ~= nil and scope ~= nil and not knife_md and not body_md and not pair_md and not ext_md
+            and not cover_md
         override("min_damage", min_damage, scope)
     end
 
@@ -7147,12 +7178,26 @@ end
 -- bekleyip) baslangic noktana geri yurur. Yururken GameSense'in Quick peek assist'i gecici olarak kapatilir
 -- (kutusu; tusun okunmaya devam eder). Neverlose V1.0'daki butun kurallar (teyit, takip, baska dusmanin
 -- gormesi, sahte kayit, iki bos peek, yukaridaki dusmana geri-capraz) aynen.
+-- V1.0.108, kendiliginden (menu.peek_self; deney peek_self). Istek: "quick peek tusunu arada sirada kendin de devreye
+-- sokabilirsin". Lua tusa basamaz; tusun yaptigi isi kendisi baslatir. Tus basili degilken de, hepsi dogruysa:
+--   1. Elinde scout / AWP var, yerdesin, hareket tuslarina basmiyorsun ve self.still sn'dir duruyorsun (hiz < 15).
+--   2. Kimse kafani gormuyor (exposure) ve taramadan sonra bir kez daha, butun rakipler icin, durdugun noktada kafana
+--      mermi ulasmadigi dogrulanir: peek saklandigin yerden baslar, atistan sonra oraya donulur.
+--   3. Tusla baslayan peek'in butun kurallari: silah hazir, DT sarjli, son atistan 0.8 sn gecmis, yanda (60 birime
+--      kadar) OLDURUCU atis var, o noktada baska bir rakip kafani gormuyor, iki tarama ust uste ayni sonucu verdi.
+-- Bir hareket tusuna basarsan peek o an iptal olur (kontrol sende). 2 bos peek'ten sonra o rakibe yer degistirene
+-- kadar yeniden cikilmaz. Tarama tusla peek'in yarisi siklikta (self.every tick).
+-- Deney olayi: baslama kosullari saglandi (K.xp.event("peek"); bekleyen olaya katilir). A kolunda yurunmez, "olcum"
+-- satiri yazilir ve olayin penceresi bitene kadar taranmaz. B kolunda 2 bos peek kilidi varken de olay yazilir
+-- (yurunmez): olay tanimi iki kolda ayni kalsin diye kilit taramadan sonra uygulanir.
 local ai_peek = { mode = nil, home = nil, target = nil, side = nil, until_time = -1000, scan_tick = -1000,
     rest = -1000, fails = 0, blocked = nil, reached = 0, step = 0, enemy = nil, name = nil, shots = {},
     held_since = nil, reported = false, why = nil, quiet = 1.0, candidate = nil, lost = 0, started = -1000,
     steps = { 18, 32, 46, 60 }, every = 4, confirm_every = 2, walk_every = 2, lost_max = 3, reach = 74, high = 32,
     lead = 0.15, def_wait = 0.2, extended = false,
-    hold = 0.5, hold_r8 = 0.75, after_shot = 0.8, back_time = 0.6 }
+    hold = 0.5, hold_r8 = 0.75, after_shot = 0.8, back_time = 0.6,
+    self = { still = 0.3, speed = 15, every = 8, log_every = 3 }, how = nil, still_since = nil, dry_until = -1000,
+    self_logged = -1000 }
 local update_ai_peek
 do
     ai_peek.available = trace_available and type(client.trace_line) == "function"
@@ -7362,15 +7407,28 @@ do
         return not ok or moving
     end
 
+    -- Donus: "key" (Peek Assist tusu basili ya da AFK), "auto" (kendiliginden: tus yok, "AI peek" acik, scout / AWP,
+    -- secenek acik ya da deney olcuyor) ya da nil (AI peek calismaz).
     local function allowed(lp, cmd, class)
-        if not ai_peek.available or not (on(menu.ai_peek) or afk.on) or not peek_key_held() then
-            return false
+        if not ai_peek.available then
+            return nil
         end
-        if not on_ground(lp) or pressed(cmd.in_jump) or pressed(cmd.in_use)
+        local how = nil
+        if peek_key_held() then
+            how = (on(menu.ai_peek) or afk.on) and "key" or nil
+        elseif on(menu.ai_peek) and (class == "CWeaponSSG08" or class == "CWeaponAWP")
+            and (on(menu.peek_self) or (K.xp.measuring ~= nil and K.xp.measuring("peek"))) then
+            -- "AI peek" kapaliysa kendiliginden de calismaz (lua seni hic yurutmez).
+            how = "auto"
+        end
+        if how == nil or not on_ground(lp) or pressed(cmd.in_jump) or pressed(cmd.in_use)
             or prop(lp, "m_MoveType") == K.MOVETYPE_LADDER or fd_on() then
-            return false
+            return nil
         end
-        return class ~= nil and not MELEE[class] and class ~= "CC4" and not is_grenade(class)
+        if class == nil or MELEE[class] or class == "CC4" or is_grenade(class) then
+            return nil
+        end
+        return how
     end
 
     local function usable(enemy)
@@ -7392,6 +7450,9 @@ do
         ai_peek.mode, ai_peek.home, ai_peek.target, ai_peek.fails, ai_peek.blocked = nil, nil, nil, 0, nil
         ai_peek.held_since, ai_peek.reported, ai_peek.why, ai_peek.shot = nil, false, nil, false
         ai_peek.candidate, ai_peek.lost = nil, 0
+        -- Kendiliginden mod: durma sayaci ve tarama molasi da sifirlanir (yer degistirdin: 2 bos peek kilidiyle birlikte
+        -- molasi da kalkar; A kolunda bekleyen olay xp.event'te durur, yeni tarama ona katilir).
+        ai_peek.how, ai_peek.still_since, ai_peek.dry_until = nil, nil, -1000
         override("peek_assist", nil)
     end
 
@@ -7421,8 +7482,8 @@ do
             return
         end
         if on(menu.shot_log) then
-            local why = user_moving(cmd) and "hareket tusu" or (not peek_key_held() and "Peek Assist birakildi")
-                or "kosul degisti"
+            local why = user_moving(cmd) and "hareket tusu"
+                or (ai_peek.how == "key" and not peek_key_held() and "Peek Assist birakildi") or "kosul degisti"
             print(("[%s] ai peek: iptal, %s"):format(SCRIPT, why))
         end
     end
@@ -7599,7 +7660,9 @@ do
 
     step = function(lp, cmd, class)
         local mine = origin_of(lp)
-        if mine == nil or not allowed(lp, cmd, class) or user_moving(cmd) then
+        local how = mine ~= nil and allowed(lp, cmd, class) or nil
+        -- Tusla baslayan peek tus birakilinca iptal olur (kendiliginden mod acik olsa da: birakmak "vazgectim" demek).
+        if how == nil or user_moving(cmd) or (ai_peek.mode ~= nil and ai_peek.how == "key" and how ~= "key") then
             cancelled(cmd)
             ai_peek.reset()
             return
@@ -7630,7 +7693,8 @@ do
                 if ai_peek.fails >= 2 then
                     ai_peek.blocked = ai_peek.enemy
                     if on(menu.shot_log) then
-                        print(("[%s] ai peek: 2 bos peek, bu dusmana Peek Assist tusuna yeniden basana kadar peek yok"):format(SCRIPT))
+                        print(("[%s] ai peek: 2 bos peek, bu dusmana %s kadar peek yok"):format(SCRIPT,
+                            ai_peek.how == "auto" and "sen yer degistirene" or "Peek Assist tusuna yeniden basana"))
                     end
                 end
             end
@@ -7638,7 +7702,8 @@ do
         end
 
         local walking = ai_peek.mode == "go" or ai_peek.mode == "hold"
-        local gap = walking and ai_peek.walk_every or (ai_peek.candidate ~= nil and ai_peek.confirm_every) or ai_peek.every
+        local gap = walking and ai_peek.walk_every or (ai_peek.candidate ~= nil and ai_peek.confirm_every)
+            or (how == "auto" and ai_peek.self.every) or ai_peek.every
         local due = tick < ai_peek.scan_tick or tick - ai_peek.scan_tick >= gap
         local hold = class == "Revolver" and ai_peek.hold_r8 or ai_peek.hold
         if walking then
@@ -7722,18 +7787,39 @@ do
         -- Exploit sarjli olmadan peek yok (DT'de). GameSense'te HS sarji olculemiyor.
         local charging_dt = dt_on() and charge.value < 1
         local armed = weapon_ready(lp, ai_peek.lead)
-        if enemy == nil then
-            ai_peek.why = "hedef yok"
-        elseif charging_dt then
-            ai_peek.why = "DT sarj oluyor"
-        elseif not armed then
-            ai_peek.why = "silah hazir degil (surgu / sarjor)"
+        local auto = how == "auto"
+        local auto_live = auto and on(menu.peek_self)
+        if auto then
+            -- Kendiliginden: self.still sn'dir duruyorsun ve kimse kafani gormuyor (kesin kontrol taramadan sonra).
+            -- Yurunmeyen olaydan (A kolu / 2 bos peek kilidi) sonra olayin penceresi bitene kadar taranmaz.
+            -- Sipere donus surerken (hareket onun) ve menu acikken (ayar yapiyorsun) baslamaz.
+            local S = ai_peek.self
+            if speed2d(lp) >= S.speed or exposure.now or exposure.soon or exposure.any or K.retreat.dest ~= nil
+                or try(ui.is_menu_open) == true then
+                ai_peek.still_since = nil
+            elseif ai_peek.still_since == nil or now < ai_peek.still_since then
+                ai_peek.still_since = now
+            end
+            if ai_peek.still_since == nil or now - ai_peek.still_since < S.still
+                or (now >= ai_peek.dry_until - 10 and now < ai_peek.dry_until) then
+                ai_peek.candidate = nil
+                return
+            end
+        else
+            if enemy == nil then
+                ai_peek.why = "hedef yok"
+            elseif charging_dt then
+                ai_peek.why = "DT sarj oluyor"
+            elseif not armed then
+                ai_peek.why = "silah hazir degil (surgu / sarjor)"
+            end
+            report_idle(now)
         end
-        report_idle(now)
         if enemy == nil or charging_dt or not armed or now < ai_peek.rest or now - own.last_shot < ai_peek.after_shot or not due then
             return
         end
-        if ai_peek.blocked ~= nil and enemy == ai_peek.blocked then
+        -- 2 bos peek kilidi: tusla peek'te taramadan once; kendiliginden peek'te taramadan sonra (olay iki kolda ayni).
+        if not auto and ai_peek.blocked ~= nil and enemy == ai_peek.blocked then
             return
         end
         -- V1.0.90 (peek_real; bkz. menu.peek_real): rakibin kaydi sahteyken (defensive'in icinde) yola cikilmaz. Sahte
@@ -7765,10 +7851,35 @@ do
             return
         end
         ai_peek.candidate = nil
+        if auto then
+            -- Durdugun noktada kafani goren var mi (butun rakipler; exposure oteki rakipleri sirayla, ikiser ikiser yoklar).
+            if seen_by_other(mine, eye_height(lp, mine), nil) ~= nil then
+                ai_peek.still_since = nil
+                return
+            end
+            local left = nil
+            if K.xp.event ~= nil then
+                local _
+                _, left = K.xp.event("peek", nil)
+            end
+            local held = (not auto_live and "A kolu, yurunmedi")
+                or (ai_peek.blocked ~= nil and enemy == ai_peek.blocked and "2 bos peek kilidi, yurunmedi") or nil
+            if held ~= nil then
+                ai_peek.dry_until = now + (left or ai_peek.self.log_every)
+                if on(menu.shot_log) and (now < ai_peek.self_logged or now - ai_peek.self_logged >= ai_peek.self.log_every) then
+                    ai_peek.self_logged = now
+                    print(("[%s] ai peek olcum (%s): %s %d birim -> %s (hasar %d)"):format(SCRIPT, held,
+                        result.side .. (result.back and "-geri" or ""), result.step, player_name(enemy),
+                        floor(result.damage + 0.5)))
+                end
+                return
+            end
+        end
         ai_peek.reported = true
         if enemy ~= ai_peek.enemy then
             ai_peek.fails = 0
         end
+        ai_peek.how = how
         ai_peek.mode, ai_peek.target, ai_peek.side, ai_peek.started = "go", result.spot, result.side, now
         ai_peek.extended, ai_peek.shot = false, false
         ai_peek.enemy, ai_peek.reached, ai_peek.step, ai_peek.lost, ai_peek.faked = enemy, 0, result.step, 0, false
@@ -7780,9 +7891,9 @@ do
             K.xp.peek_start()
         end
         if on(menu.shot_log) then
-            print(("[%s] ai peek: %s %d birim -> %s (hasar %d) | kayit %s"):format(SCRIPT,
-                result.side .. (result.back and "-geri" or ""), result.step, player_name(enemy),
-                floor(result.damage + 0.5), fake and "sahte" or "gercek"))
+            print(("[%s] ai peek%s: %s %d birim -> %s (hasar %d) | kayit %s"):format(SCRIPT,
+                auto and " (kendiliginden)" or "", result.side .. (result.back and "-geri" or ""), result.step,
+                player_name(enemy), floor(result.damage + 0.5), fake and "sahte" or "gercek"))
         end
     end
 end
@@ -8372,7 +8483,7 @@ K.retreat.clear = function(reason, mine)
         print(("[%s] dbg geri cekilme bitti: %s (%d birim gidildi, %.2f sn)"):format(SCRIPT, reason, round(gone),
             max(0, realtime() - (R.start or realtime()))))
     end
-    R.dest, R.from, R.target, R.start, R.slow_since = nil, nil, nil, nil, nil
+    R.dest, R.from, R.target, R.start, R.slow_since, R.forced = nil, nil, nil, nil, nil, nil
     override("slowwalk", nil)
     override("quick_stop", nil, nil)
     override("quick_stop_opts", nil, nil)
@@ -8472,14 +8583,16 @@ K.retreat.answer = function(lp, enemy)
     return false
 end
 
--- Plan: buradaki tehlike ve en yakin guvenli nokta. Donus: plan tablosu ({ dest, stand, text }) ya da nil + sebep.
-K.retreat.plan = function(lp, mine, primary)
+-- Plan: buradaki tehlike ve en yakin guvenli nokta. Donus: plan tablosu ({ dest, stand, text, safe }) ya da nil + sebep
+-- (+ true: burada zaten guvendesin, hicbir rakibin mermisi kafana / gogsune ulasmiyor). safe: secilen nokta tam guvenli
+-- (zayif nokta degil). budget: iz butcesi (verilmezse P.budget; siperli govde kurali daha kucugunu verir).
+K.retreat.plan = function(lp, mine, primary, budget)
     local R, P = K.retreat, K.RETREAT
     local list = R.enemies(primary)
     if list.n == 0 then
         return nil, "rakip yok / gorunmuyor"
     end
-    R.traces = P.budget
+    R.traces = budget or P.budget
     local now = realtime()
     local head_pos = hitbox_of(lp, 0)
     local head_now = head_pos ~= nil and clamp(head_pos.z - mine.z, 30, 80) or 64
@@ -8493,7 +8606,7 @@ K.retreat.plan = function(lp, mine, primary)
     if here == nil then
         return nil, "mermi izi okunamadi"
     elseif here <= 0 then
-        return nil, ("burada kafana / gogsune mermi ulasmiyor (%d rakip)"):format(list.n)
+        return nil, ("burada kafana / gogsune mermi ulasmiyor (%d rakip)"):format(list.n), true
     end
     -- Adaylar (tablolar yeniden kullanilir). ray: cevre noktasinin isini (gecmis noktasinda nil).
     local cands = R.cands
@@ -8612,7 +8725,7 @@ K.retreat.plan = function(lp, mine, primary)
     local dx, dy = pick.x - mine.x, pick.y - mine.y
     local dist = sqrt(dx * dx + dy * dy)
     local k = (dist + P.extra) / dist
-    return { dest = vector(mine.x + dx * k, mine.y + dy * k, pick.z), stand = pick_stand,
+    return { dest = vector(mine.x + dx * k, mine.y + dy * k, pick.z), stand = pick_stand, safe = pick_d <= 0,
         text = ("%d birim %s, %s, %s (burada kafana %d hasar ulasiyor, %d rakip)"):format(round(dist),
             pick.ray ~= nil and "yana" or "geri", pick_stand and "ayakta" or "egik",
             pick_d <= 0 and "guvenli nokta" or ("zayif nokta (kafana %d)"):format(round(pick_d)), round(here), list.n) }
@@ -8620,16 +8733,18 @@ end
 
 -- Tetikleyici (by: "atis" / "vuruldun"): plan kurar. Secenek aciksa yurutur; sadece deney olcuyorsa (A kolu) plan
 -- kurulur, olay yazilir, hareket edilmez.
-K.retreat.trigger = function(lp, mine, by, primary, busy, ground, note)
+-- forced (V1.0.108): siperli govde kuraliyla atilan oldurmeyen atis (bkz. K.cover): donus secenekten bagimsiz yurutulur
+-- (kuralin sarti buydu) ve retreat4'un olayi sayilmaz (iki kolunda da ayni davranis: olcusune bir sey katmaz).
+K.retreat.trigger = function(lp, mine, by, primary, busy, ground, note, forced)
     local R, P = K.retreat, K.RETREAT
     local shot = by == "atis"
     local kind = shot and "shot" or "hit"
-    local live = on(shot and menu.auto_retreat or menu.hit_cover)
+    local live = forced or on(shot and menu.auto_retreat or menu.hit_cover)
     if not live and not (K.xp.measuring ~= nil and K.xp.measuring(kind)) then
         return
     end
     local log = on(menu.enabled) and on(menu.debug_log)
-    local tag = note ~= nil and (" | vuruldun: " .. note) or ""
+    local tag = (note ~= nil and (" | vuruldun: " .. note) or "") .. (forced and " | siperli govde atisi" or "")
     local plan, why
     if busy then
         why = (not ground and "yerde degilsin / fake duck") or "peek tusu / AI peek / AFK"
@@ -8645,7 +8760,7 @@ K.retreat.trigger = function(lp, mine, by, primary, busy, ground, note)
         return
     end
     -- Deney olayi: iki kolda da ayni kosulla (plan bulundu).
-    if K.xp.event ~= nil then
+    if K.xp.event ~= nil and not forced then
         K.xp.event(kind, primary)
     end
     if not live then
@@ -8656,7 +8771,7 @@ K.retreat.trigger = function(lp, mine, by, primary, busy, ground, note)
     end
     local now = realtime()
     R.dest, R.from, R.start, R.until_t, R.target = plan.dest, mine, now, now + P.cap, primary
-    R.stand, R.by, R.slow_since = plan.stand, by, nil
+    R.stand, R.by, R.slow_since, R.forced = plan.stand, by, nil, forced == true
     -- Vurulunca baslayan geri cekilme: silah zaten hazirsa "silah hazir" ile bitmez (noktaya kadar surer).
     R.keep_ready = not shot and weapon_ready(lp, P.ready)
     if log then
@@ -8699,7 +8814,8 @@ own.aa.retreat = function(cmd, lp, class)
         -- Ates ettin: bekleyen "vuruldun" tetikleyicisi duser (karsilik verildi; gerisi atis tetikleyicisinin isi).
         R.hit = nil
         if sniper then
-            R.trigger(lp, mine, "atis", resolver.aim_target, busy, ground, nil)
+            -- V1.0.108: siperli govde kuraliyla atilan oldurmeyen atis (aim_fire K.cover.shot'i yazar): donus zorunlu.
+            R.trigger(lp, mine, "atis", resolver.aim_target, busy, ground, nil, abs(K.cover.shot - shot) < 0.001)
         end
     end
     -- Tetikleyici 2: oldurmeyen mermi yedin (player_hurt R.hit'i yazar). Geri cekilme surerken yenen mermi yeni
@@ -8736,7 +8852,7 @@ own.aa.retreat = function(cmd, lp, class)
     local dist = sqrt(dx * dx + dy * dy)
     local target_gone = R.target == nil or not alive(R.target)
     local seen = exposure.now or exposure.any
-    local live = on(R.by == "vuruldun" and menu.hit_cover or menu.auto_retreat)
+    local live = R.forced or on(R.by == "vuruldun" and menu.hit_cover or menu.auto_retreat)
     -- Takilma: baslangictan 0.15 sn sonra hiz 30 birim/sn'nin altinda 0.25 sn kalirsa biter. Hedefe 12 birimden
     -- yakinsa (varis payinin icinde: aday noktanin kendisine gelindi, arkasi duvar) bu "noktaya varildi"dir.
     if now - R.start >= P.stuck_after and speed2d(lp) < P.stuck_speed then
@@ -8775,6 +8891,119 @@ own.aa.retreat = function(cmd, lp, class)
     -- GameSense'in slow motion'u hareketi kismasin (quick stop: bkz. resolver.quick_stop).
     override("slowwalk", false)
     own.aa.retreating = true
+end
+
+-- V1.0.108: siperli govde atisi (menu.cover_body; deney cover_body). Istek: "deneyebilirsin".
+-- Min. damage 100 kuralinin (scout / AWP: sadece oldurecek atis) yeni, onayli istisnasi. Sebep (8 log): rakipler senden
+-- 1.4 kat fazla mermi atiyor (seni ezen 13 kisi 2.25 kat, isabetleri %87); sen kafa beklerken hic sikmadan oluyorsun.
+-- Eski deneme (body70: biri kafani gorurken govde 70+ icin Min. damage 70) reddedildi: can basina kill 0.66 -> 0.39;
+-- 14 devreye giristen sonraki 3 sn'de 9 olum, 6 govde atisinin hepsi rakibi ~10 canla birakti (sen surgu cekerken
+-- acikta kaldin). Bu kuralin farki: sadece atistan sonra saklanacak yer varken calisir ve atisin ardindan oraya kosar;
+-- kafayi da gercekten yoklar (eski kural kafaya hic bakmiyordu: govde tercihi acikken vurulabilecek kafanin yerine
+-- govdeye sikabiliyordu).
+-- Kosullar (hepsi):
+--   1. Scout / AWP, "Head unless body kills" acik, silah grubu menude secili, senin Min. damage'in 70'in ustunde;
+--      override tusu, bicak / zeus, DT cifti, eski govde 70+ ve extended kurallari devrede degil (bkz. apply_body_aim).
+--   2. Hedefin govdesi 70+ aliyor ama oldurmuyor (oldurseydi normal kural zaten sikardi).
+--   3. Yerdesin (fake duck / merdiven degil); peek tusu, AI peek, AFK ve geri cekilme yok; silah hazir.
+--   4. Sabir: 2 ve 3 kesintisiz dogru ve aimbot bu surede sikmadi. Kendi izimize gore hedefin kafasi oldurucu
+--      vurulabiliyorsa wait_head (0.4 sn: aimbot oldurucu hasari gorunce medyan 0.09 sn'de sikiyor; 4 katinda
+--      sikmadiysa hit chance / guvensiz nokta yuzunden sikmiyor demektir), vurulamiyorsa wait (0.15 sn).
+--   5. Siper: K.retreat.plan burada kafana / gogsune hicbir rakibin mermisinin ulasmadigini soyluyor (donus gerekmez)
+--      ya da tam guvenli bir nokta buluyor (zayif nokta sayilmaz). Sonuc keep sn (ya da moved birim yuruyene kadar)
+--      onbellekte; iz butcesi budget.
+-- Uygulama (B kolu / secenek acik): Min. damage gecici 70 (silah grubuna yazilir: o an 70+ govde veren baska bir rakibe
+-- de sikilabilir) ve govdesi oldurmeyen butun rakiplerde govde tercihi kapatilir (plist "Off": kafa vurulabiliyorsa
+-- aimbot yine kafayi secer; 70'lik govde ancak kafa yokken). Kural canliyken atilan oldurmeyen atistan sonra sipere
+-- donus secenekten bagimsiz yurutulur (bkz. K.retreat.trigger, forced). Hedef artik yarali: sonraki govde atisi
+-- oldurucu (normal kural).
+-- Deney olayi: kosullar saglandikca K.xp.event("body") (bekleyen olaya katilir; bkz. xp.event). A kolunda Min. damage
+-- degismez, "olcum" satiri yazilir ve olayin penceresi bitene kadar siper yeniden aranmaz.
+K.COVER = { value = 70, wait = 0.15, wait_head = 0.4, keep = 0.5, moved = 16, budget = 120, live = 0.1, log_every = 5,
+    gap = 0.1 }
+K.cover = { since = nil, target = nil, cache = nil, live_at = -1000, shot = -1000, who = nil, seen = -1000,
+    head = 0, head_tick = -1000, head_for = nil, dry_until = -1000, at = -1000 }
+
+-- Donus: kural bu tick canli mi (apply_body_aim Min. damage'i K.COVER.value yapar). chest: hedefin gogus hasari.
+K.cover.rule = function(lp, target, chest)
+    local C, P = K.cover, K.COVER
+    local live = on(menu.cover_body)
+    if not live and not (K.xp.measuring ~= nil and K.xp.measuring("body")) then
+        C.since, C.cache = nil, nil
+        return false
+    end
+    local now = realtime()
+    -- Sureklilik: kural gap sn'den uzun suredir hic cagrilmadiysa (olukken / lua kapaliyken apply_body_aim calismaz)
+    -- sabir bastan baslar ve kuru olcum molasi kalkar. Yoksa dogdugun tick'te kosullar ayni hedefte hazirsa eski
+    -- "since" yuzunden sabir atlanirdi; olum bekleyen olayi kapattigi icin A kolundaki mola da yeni cana tasinmamali
+    -- (B kolunda mola yok: iki kol yeni canda ayni anda olay acabilsin).
+    if now < C.at or now - C.at > P.gap then
+        C.since, C.dry_until = nil, -1000
+    end
+    C.at = now
+    local hp = prop(target, "m_iHealth")
+    local mine = origin_of(lp)
+    local ok = trace_available and mine ~= nil and finite(hp) and hp > 0 and finite(chest) and chest >= P.value
+        and chest < hp and alive(target) and not dormant(target)
+        and on_ground(lp) and not fd_on() and prop(lp, "m_MoveType") ~= K.MOVETYPE_LADDER
+        and ai_peek.mode == nil and not afk.on and not afk.key() and K.retreat.dest == nil
+        and weapon_ready(lp, 0)
+    if not ok then
+        C.since = nil
+        return false
+    end
+    if C.target ~= target or C.since == nil or now < C.since then
+        C.target, C.since, C.cache = target, now, nil
+    end
+    -- Kuru olcum (A kolu): bekleyen olayin penceresi bitene kadar yeniden hesaplanmaz.
+    if not live and now >= C.dry_until - 10 and now < C.dry_until then
+        return false
+    end
+    -- Hedefin kafasi (kendi izimiz), 2 tick'te bir.
+    local tick = tickcount()
+    if C.head_for ~= target or tick < C.head_tick or tick - C.head_tick >= 2 then
+        local eye, head = eye_of(lp), hitbox_of(target, 0)
+        C.head = (eye ~= nil and head ~= nil) and bullet_damage(lp, eye, head, target) or 0
+        C.head_tick, C.head_for = tick, target
+    end
+    if now - C.since < (C.head >= hp and P.wait_head or P.wait) then
+        return false
+    end
+    -- Siper (onbellekli).
+    local cache = C.cache
+    if cache == nil or now < cache.at or now - cache.at > P.keep
+        or (mine.x - cache.x) ^ 2 + (mine.y - cache.y) ^ 2 > P.moved * P.moved then
+        local plan, why, safe_here = K.retreat.plan(lp, mine, target, P.budget)
+        cache = { at = now, x = mine.x, y = mine.y, ok = safe_here == true or (plan ~= nil and plan.safe == true),
+            text = plan ~= nil and plan.text or tostring(why) }
+        C.cache = cache
+    end
+    if not cache.ok then
+        return false
+    end
+    -- Deney olayi: iki kolda da ayni kosulla.
+    local _, left = false, nil
+    if K.xp.event ~= nil then
+        _, left = K.xp.event("body", target)
+    end
+    local fresh = C.who ~= target or now < C.seen or now - C.seen > P.log_every
+    if fresh then
+        C.who, C.seen = target, now
+    end
+    if not live then
+        C.dry_until = now + (left or 0)
+        if fresh and on(menu.debug_log) then
+            print(("[%s] dbg siperli govde olcum (A kolu, Min. damage degismedi): %s govde %d, kafa %d / can %d | siper: %s"):format(
+                SCRIPT, player_name(target), floor(chest + 0.5), floor(C.head + 0.5), hp, cache.text))
+        end
+        return false
+    end
+    C.live_at = now
+    if fresh and on(menu.hit_log) then
+        print(("[%s] %s: siper var, aimbot kafaya sikmadi (kafa %d / can %d): govde %d icin Min. damage gecici %d | siper: %s"):format(
+            SCRIPT, player_name(target), floor(C.head + 0.5), hp, floor(chest + 0.5), P.value, cache.text))
+    end
+    return true
 end
 
 local function tick_aa(cmd, lp, choked, move_state, class, aim_target)
@@ -9625,6 +9854,15 @@ listen("aim_fire", protect("aim_fire", function(e)
     local now = realtime()
     resolver.aim_target, resolver.aim_time = target, now
     exposure.duel = { index = target, time = now }
+    -- V1.0.108: siperli govde kurali canliyken atilan oldurmeyen atis: ardindan sipere donus zorunlu (bkz. K.cover,
+    -- K.retreat.trigger). Aimbot'un tahmini hasari hedefi olduruyorsa (kafa cikti) normal akis.
+    local cover_age = now - K.cover.live_at
+    if cover_age >= 0 and cover_age <= K.COVER.live then
+        local hp, predicted = prop(target, "m_iHealth"), event_number(e, "damage")
+        if not (finite(hp) and predicted ~= nil and predicted >= hp) then
+            K.cover.shot = now
+        end
+    end
     for id, shot in pairs(resolver.shots) do
         if now < shot.time or now - shot.time > K.SHOT_MEMORY then
             resolver.shots[id] = nil
@@ -13131,6 +13369,21 @@ K.xp.init = function()
         { id = "hit_cover", lane = "siper", kind = "after", event = "hit", min = 25, cap = 3,
             set = { hit_cover = true },
             name = "vurulup karsilik veremeyince en yakin guvenli noktaya kos (scout / AWP)" },
+        -- V1.0.108 (istek: "deneyebilirsin"): siperli govde atisi (bkz. K.cover.rule). Min. damage 100'un yeni istisnasi:
+        -- hedefin govdesi 70+ aliyor ama oldurmuyor, aimbot kafaya sikmadi ve yakininda guvenli nokta var (ya da burada
+        -- zaten vurulamiyorsun) -> Min. damage gecici 70, atistan sonra sipere donus zorunlu. Eski body70 (siper sarti
+        -- yok, donus yok) reddedilmisti (can basina kill 0.66 -> 0.39; 6 govde atisinin hepsi rakibi ~10 canla birakti,
+        -- 14 devreye giristen sonraki 3 sn'de 9 olum).
+        -- Olcu: kosullarin saglandigi olaydan sonraki 5 sn'nin puani (kill +1, olum -1); A kolunda kosul hesaplanir, Min.
+        -- damage degismez. 5 sn: ikinci atis (surgu 1.25 sn + siperden cikis) pencereye girsin.
+        -- "hareket" kulvarinda retreat4'ten SONRA ve sadece retreat4 kabul edildiyse calisir (needs): (1) govde atisi
+        -- sipere donuse dayaniyor; donus ise yaramiyorsa bu aday da olculmeden bekler (yeniden tasarlanir), (2) ayni anda
+        -- en fazla 4 deney kurali (unsafe_head, retreat4, hit_cover, peek_self). gate: kendi olcusu iyi olsa da can
+        -- basina kill z <= -1 ise kabul edilmez (Min. damage istisnasi: ihtiyatli).
+        { id = "cover_body", lane = "hareket", kind = "after", event = "body", window = 5, min = 25, cap = 3, gate = true,
+            set = { cover_body = true },
+            needs = function() return K.xp.stat("retreat4").st == "B" end,
+            name = "siper varken kafa olduremiyorsa govde 70+ icin Min. damage 70, ardindan sipere kos (scout / AWP)" },
         -- V1.0.105: dort aday veriyle (z esigi beklenmeden) listeden cikarildi. Bunlar B kolunda oyunu kotulestiriyordu;
         -- ayni anda calistiklari icin canlarin cogunda en az biri acikti (son 3 log, 62 can: dordunden 0-1'i acikken
         -- K/D 1.62, 2'si acikken 0.93, 3-4'u acikken 0.45; adaylar kotu gorundukleri icin secildi, fark abartili okunur).
@@ -13159,6 +13412,21 @@ K.xp.init = function()
         -- aday onu azaltiyordu ama olcusu "peek basina puan" oldugu icin motor bunu goremiyordu.
         { id = "peek_real", lane = "peek", kind = "peek", min = 20, set = { peek_real = true }, preset = "A",
             name = "AI peek sadece gercek kayitta baslar (rakip defensive'deyken yola cikmaz)" },
+        -- V1.0.108 (istek: "quick peek tusunu arada sirada kendin de devreye sokabilirsin"): kendiliginden AI peek (bkz.
+        -- ai_peek, "kendiliginden"). Peek tusu basiliyken K/D 1.33, degilken 0.78 (8 log); AI peek duellolarinin %73'u
+        -- kazaniliyor; ama DM'de tus neredeyse hic basilmiyor (V1.0.90 oturumu: 36 dakikada 1 peek). Lua tusa basamaz;
+        -- tusun yaptigi isi (yana cik, oldurucu atisi at, geri don) AI peek'le kendisi baslatir: scout / AWP elinde,
+        -- tusa basmadan duruyorsun, kimse kafani gormuyor ve yanda (60 birime kadar) oldurucu atis var.
+        -- Olcu: baslama kosullarinin saglandigi olaydan sonraki 3 sn'nin puani (kill +1, olum -1); A kolunda tarama
+        -- yapilir ama yurunmez ("olcum" satiri). Eski "peek" olcusu (peek basina puan) burada ise yaramaz: A kolunda
+        -- peek olmadigi icin karsilastiracak peek yok (peek_real'de de adet etkisini gorememisti). Kontrolu senden
+        -- aldigi icin beraberlikte eski ayar kalir (fair yok).
+        -- Olcunun kor noktasi: B kolu durumu degistirir (rakip olur, firsat biter), A kolunda ayni firsat surdukce her
+        -- pencerede yeni olay acilir (cogu 0 puan): olay basina ortalama A'da 0'a dogru seyrelir. Yon korunur ama
+        -- berabere yakin sonuclarda yaniltabilir; bu yuzden gate: can basina kill z <= -1 ise kabul edilmez.
+        { id = "peek_self", lane = "peek", kind = "after", event = "peek", min = 25, cap = 3, gate = true,
+            set = { peek_self = true },
+            name = "saklanmis dururken AI peek kendiliginden baslar (peek tusu olmadan; scout / AWP)" },
         -- V1.0.93: roll. needs: sadece Home'dan roll'u actiysan olculur (kapaliyken iki kol ayni olurdu; motor roll'u
         -- hicbir zaman ACMAZ, B kolunda sadece KAPATIR). advise: karar kalici ayar yapmaz, yalnizca oneri satiri
         -- yazar (salter senin; sonuc "roll ise yariyor" ya da "kapat daha iyi" diye loga duser). Roll'un bu sunucuda
@@ -13607,6 +13875,11 @@ K.xp.init = function()
     -- "sag kaldin" sayilirdi). Atis olayinda hedefin ilk 0.5 sn'deki olumu puan degildir (atisin kendi sonucu, kollardan
     -- bagimsiz); sonraki kill puandir. Bekleyen olay varken gelen yeni olay ona katilir (bir olum / kill bir kez
     -- sayilir). AFK'nin olaylari sayilmaz.
+    -- V1.0.108: iki olay turu daha. "body" = siperli govde kuralinin kosullari saglandi (bkz. K.cover.rule), "peek" =
+    -- kendiliginden AI peek'in baslama kosullari saglandi (bkz. ai_peek, "kendiliginden"). Ikisi de kosul suren her
+    -- tick cagrilir: bekleyen olay varken katilir, penceresi bitince yenisi acilir (iki kolda ayni tanim; A kolunda
+    -- kosul hic bozulmadan surse de olay sayisi B koluyla ayni hizda artar). Pencere aday basina (c.window; yoksa
+    -- EV_WINDOW).
     xp.EV_WINDOW = 3
     xp.ev = {}
     xp.measuring = function(what)
@@ -13626,33 +13899,41 @@ K.xp.init = function()
         local score = (p.kill and 1 or 0) - (died and 1 or 0)
         p.r.n, p.r.x, p.r.q = p.r.n + 1, p.r.x + score, p.r.q + score * score
     end
+    -- Donus: yeni bir olay acildi mi (bekleyen olaya katilan cagri false doner: log satiri olay basina bir kez), ve
+    -- bekleyen olayin penceresinden kalan sure (sn; olcen aday yoksa nil). Kuru olcum (A kolu) kalan sure boyunca
+    -- kosullari yeniden hesaplamaz: yeni olay ancak pencere bitince acilabilir.
     xp.event = function(what, target)
         if xp.lifec == nil or xp.idle() then
-            return
+            return false, nil
         end
         local now = realtime()
+        local created, left = false, nil
         for _, lane in ipairs(xp.LANES) do
             local cur = xp.cur[lane]
             if cur ~= nil and cur.c.kind == "after" and cur.c.event == what then
                 local id = cur.c.id
                 local p = xp.ev[id]
-                if p ~= nil and (now < p.at or now - p.at > xp.EV_WINDOW) then
+                if p ~= nil and (now < p.at or now - p.at > p.win) then
                     ev_commit(p, false)
                     p = nil
                 end
                 if p == nil then
-                    xp.ev[id] = { at = now, r = xp.stat(id)[cur.arm], target = what == "shot" and target or nil,
-                        kill = false }
+                    p = { at = now, r = xp.stat(id)[cur.arm], target = what == "shot" and target or nil,
+                        kill = false, win = cur.c.window or xp.EV_WINDOW }
+                    xp.ev[id] = p
+                    created = true
                 end
+                left = max(left or 0, p.win - (now - p.at))
             end
         end
+        return created, left
     end
     -- Kill aldin: penceresi acik olaylara yazilir (atis olayinin kendi hedefi ilk 0.5 sn'de olduyse yazilmaz).
     xp.ev_kill = function(victim)
         local now = realtime()
         for _, p in pairs(xp.ev) do
             local age = now - p.at
-            if age >= 0 and age <= xp.EV_WINDOW and not (p.target ~= nil and p.target == victim and age <= 0.5) then
+            if age >= 0 and age <= p.win and not (p.target ~= nil and p.target == victim and age <= 0.5) then
                 p.kill = true
             end
         end
@@ -13662,7 +13943,7 @@ K.xp.init = function()
         local now = realtime()
         for id, p in pairs(xp.ev) do
             local age = now - p.at
-            local inside = age >= 0 and age <= xp.EV_WINDOW
+            local inside = age >= 0 and age <= p.win
             if died or not inside then
                 ev_commit(p, died and inside)
                 xp.ev[id] = nil

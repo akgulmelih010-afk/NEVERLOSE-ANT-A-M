@@ -720,6 +720,33 @@ Logda görülen diğer şeyler (değişiklik yok, ölçülecek):
 
 FPS araştırmasında elenenler (34 ajan, şüpheci kontrolü): `r_drawparticles` / `r_drawdecals` / `r_drawbeams` 0 (duman, molotof ve mermi izi bilgisini siler), `mat_queue_mode`, `fps_max`, `cl_detail_max_sway` (etkisiz ya da zararlı); diğer tick içi önbellek önerileri ölçülebilir kazanç getirmediği için yapılmadı. Asıl FPS kazancı zaten açık olan FPS boost listesinden geliyor.
 
+**V1.0.108** (istek: "deneyebilirsin, ayrıca quick peek tuşunu arada sırada kendin de devreye sokabilirsin"). Yeni log yok; V1.0.107'deki bulgunun (onlar siperden çıkıp vurup geri giriyor ve gövdeye de sıkıyor) iki karşılığı koda girdi. İkisi de varsayılan kapalı, deney motoru açıp kapatır.
+
+| Yeni | Ne zaman çalışır | Ne yapar |
+|---|---|---|
+| **Siperli gövde atışı** (`cover_body`; menü: "Body 70+ when cover is near"). Min. damage 100 kuralının, senin onayınla, tek yeni istisnası | Scout / AWP. Hedefin gövdesi 70+ alıyor ama öldürmüyor. Aimbot 0.15 sn'dir sıkmadı (kendi izimize göre kafası öldürücü vurulabiliyorsa 0.4 sn beklenir). Yerdesin, silah hazır; peek tuşu, AI peek, AFK ve sipere dönüş yok. **Siper var:** durduğun yere hiçbir rakibin mermisi ulaşmıyor ya da yakınında tam güvenli bir nokta bulundu | Min. damage geçici 70. Gövdesi öldürmeyen rakiplerde gövde tercihi kapatılır (kafa vurulabiliyorsa aimbot yine kafayı seçer). Aimbot gövdeye (öldürmeyen hasarla) sıktıysa **sipere dönüş zorunlu** ("atıştan sonra sipere dön" seçeneği kapalı olsa da). Rakip artık yaralı: sonraki gövde atışı öldürücü (normal kural) |
+| **Kendiliğinden AI peek** (`peek_self`; menü: "AI peek by itself while you stand hidden"). Lua tuşa basamaz; tuşun yaptığı işi kendisi başlatır | Scout / AWP, "AI peek" açık, peek tuşu basılı değil. Yerdesin, hareket tuşuna basmıyorsun, 0.3 sn'dir duruyorsun. Kimse kafanı görmüyor (durduğun nokta bütün rakipler için ayrıca doğrulanır). Silah hazır, DT şarjlı. Yanda (18–60 birim) öldürücü atış var, o noktada başka bir rakip kafanı görmüyor, iki tarama aynı sonucu verdi. Menü kapalı, sipere dönüş sürmüyor | Yana çıkar, atışı atar, başladığın noktaya döner; sürgü bitince koşullar sürüyorsa yeniden çıkar. Hareket tuşuna bastığın an iptal olur (kontrol sende). 2 boş peek'ten sonra sen yer değiştirene kadar o rakibe yeniden çıkmaz |
+
+**Neden bu ikisi (8 log):** rakipler 1.4 kat fazla sıkıyor ve isabetlerinin %58'i gövde; sen kafa beklerken çoğu zaman hiç sıkmadan ölüyorsun. Peek tuşu basılıyken K/D 1.33, değilken 0.78; AI peek düellolarının %73'ü kazanılıyor ama tuş atışlarının %11'inde basılı. Eski `body70` reddedilmişti (14 devreye girişten sonraki 3 sn'de 9 ölüm; 6 gövde atışının hepsi rakibi ~10 canla bıraktı): siper şartı ve dönüşü yoktu, kafaya da hiç bakmıyordu. Yeni kuralın farkı bu üçü.
+
+**Ölçüm:**
+
+| Ne | Neden |
+|---|---|
+| İkisi de `after` ölçüsüyle: koşulların sağlandığı olaydan sonraki puan (kill +1, ölüm −1). A kolunda koşullar hesaplanır ama davranış değişmez (loga "ölçüm" satırı), B kolunda uygulanır | Olay tanımı iki kolda aynı; mekanizmanın kendisi ölçülür. |
+| Olay penceresi artık aday başına: `cover_body` 5 sn, `peek_self` 3 sn. Koşul sürdükçe her pencerede bir olay açılır | Gövde atışından sonra ikinci atış (sürgü 1.25 sn + siperden çıkış) 3 sn'ye sığmıyor. |
+| 25 + 25 olayda karar; beraberlikte eski ayar kalır. İkisinde de can başına kill düştüyse (z ≤ −1) kendi ölçüsü iyi olsa da kabul edilmez | Ölçünün kör noktası: B kolu durumu değiştirir (rakip ölür, fırsat biter), A kolunda aynı fırsat sürdükçe yeni olaylar açılır ve ortalaması 0'a seyrelir. Yön korunur ama yakın sonuçlarda yanıltabilir; bu yüzden kapı var ve her logda doğrudan da sayacağım. |
+
+**Sıra (aynı anda en fazla 4 deney):** şu an çalışanlar `unsafe_head`, `retreat4`, `hit_cover`, `peek_self`. `cover_body` kodda hazır ama `retreat4` kabul edilince kendiliğinden başlar (aynı kulvar). İki sebep: 4 deney sınırı ve gövde atışının sipere dönüşe dayanması; dönüş işe yaramıyorsa (`retreat4` ret) bu aday ölçülmeden bekler, yeniden tasarlanır.
+
+Diğer: kendiliğinden peek yürürken de durum "Peek" (Peek AA'sı uygulanır); tarama tuşla peek'in yarısı sıklıkta (8 tick). Tuşla peek aynen çalışır (tuşu bırakınca iptal). Ölüp doğunca iki özelliğin sayaçları (0.15 / 0.4 sn sabır, 0.3 sn durma, ölçüm molası) baştan başlar; eski candan kalan sayaç doğduğun anda kuralı açamaz.
+
+Logda bakılacak satırlar: `ai peek (kendiliginden): ...`, `ai peek olcum (A kolu, yurunmedi): ...`, `...: siper var, aimbot kafaya sikmadi (...)`, `dbg siperli govde olcum (...)`, `dbg geri cekilme: ... | siperli govde atisi`, takılma satırlarında "ai peek" payı.
+
+Değişmeyenler: Min. damage 100 (yeni istisna sadece yukarıdaki kural; deney kabul etmezse o da çalışmaz), roll'u lua açmaz.
+
+Test: 504 kontrol.
+
 **V1.0.107** (soru: "bazı kişileri hâlâ vuramıyoruz ve vuruluyoruz, hangi yöntemi kaçırıyoruz?"; istek: "sorgulayıcı düşün, mükemmeliyetçi ol"). Yeni log yok; elimizdeki 8 log (323 ölüm, 294 kill, sana atılan 714 mermi, senin 510 atışın) rakip rakip yeniden okundu.
 
 **Bulgu: gizli bir resolver / AA ayarı yok. Fark dövüş düzeninde.**
