@@ -720,6 +720,49 @@ Logda görülen diğer şeyler (değişiklik yok, ölçülecek):
 
 FPS araştırmasında elenenler (34 ajan, şüpheci kontrolü): `r_drawparticles` / `r_drawdecals` / `r_drawbeams` 0 (duman, molotof ve mermi izi bilgisini siler), `mat_queue_mode`, `fps_max`, `cl_detail_max_sway` (etkisiz ya da zararlı); diğer tick içi önbellek önerileri ölçülebilir kazanç getirmediği için yapılmadı. Asıl FPS kazancı zaten açık olan FPS boost listesinden geliyor.
 
+**V1.0.107** (soru: "bazı kişileri hâlâ vuramıyoruz ve vuruluyoruz, hangi yöntemi kaçırıyoruz?"; istek: "sorgulayıcı düşün, mükemmeliyetçi ol"). Yeni log yok; elimizdeki 8 log (323 ölüm, 294 kill, sana atılan 714 mermi, senin 510 atışın) rakip rakip yeniden okundu.
+
+**Bulgu: gizli bir resolver / AA ayarı yok. Fark dövüş düzeninde.**
+
+| Ölçü | Veri |
+|---|---|
+| Mermi başına sen daha iyisin | Atış başına kill: sen %58, onlar %45. |
+| Fark atış sayısında | Onlar 1.4 kat fazla sıkıyor. Seni ezen 13 oyuncu (sen 49 kill, onlar 126) 2.25 kat fazla sıkıyor, %87 isabet; isabetlerinin %58'i senin ekranında duvarın arkasından, %52'sinde senin onlara atışın yok. Ezdiklerin (87 / 28): oran 0.94, isabet %54. |
+| Yediğin 551 isabet | %51'inde aranızda duvar var; bunların %73'ünde sen onu vuramıyorsun. Gerçek duvar delme yaklaşık üçte bir; gerisi köşeden çıkıp vurup geri giren rakip. |
+| Ölümler | %51 tam candan tek kafa; %33 biriken gövde hasarı (108'in 71'i aynı rakip, medyan 2.0 sn). İsabetlerinin %58'i gövde; senin atışlarının %88'i kafa. |
+| Kendi atışından sonra | 2 sn içinde 193 ölüm (ölümlerin %60'ı): 122'si hayatta kalan hedeften, 60'ı başka birinden. |
+| Senin durumuna göre onların isabeti | Peek %78 (mermilerin %63'ü), havada %81, dururken %59, eğikken %50. |
+| Quick peek tuşu (kendi verin) | Atışların %11'inde basılı (son oturumda hiç). Tuşla K/D 1.33, tuşsuz 0.78; öldürmeyen atıştan sonra 2 sn'de ölüm %46 / %63. |
+| Etkisi olmayanlar | Ping (seni ezenlerin medyanı 36, ezdiklerinin 27), otomatik sniper (isabetlerin %13'ü), roll / pitch, AA türü (jitter %66, static %59, x-way %63, spin %62 isabetin). |
+
+Yani onlar siperden çıkıp vurup geri giriyor, gövdeye de sıkıyor (geri girdikleri için ikinci mermiye zamanları var); sen açıkta yürüyüp tek kafa atışı bekliyorsun.
+
+**Kendi hatalarım (bu turda bulundu):**
+
+| Hata | Veri |
+|---|---|
+| `retreat3`'ün kabulü (V1.0.106) yanlış pozitifti | Hedefi öldürmeyen 45 uygun atışın 4'ünde noktaya varıldı. 14'ünde "hiçbir nokta güvenli değil", 9'unda "burada kafana mermi ulaşmıyor" (4'ünde yine öldün: vuran üçüncü biriydi ya da hedef yer değiştirdi), 6'sında yön tuşun 0.02–0.5 sn'de iptal etti, 4'ünde yolda öldün, 5'inde havadaydın. İki kol fiilen aynıydı; +22 kill mekanizmadan gelmiş olamaz. Doğrudan ölçü de (öldürmeyen atıştan sonra 2 sn'de ölüm) B kolunda daha kötüydü (%58 / %37). |
+| `body70` 6 gövde atışıyla, 4 zararlı deney aynı anda çalışırken yargılandı | "Min. damage 100 kuralı doğru" demek için yetersizdi. Kural senin kuralın, duruyor; ama o cümle fazla kesindi. |
+| Tek tek şalter deneyleri yürüyen scout düzeninin etrafında en iyiyi arıyor | Düzenin kendisini (siper kullanımı) hiçbir deney ölçmedi. |
+
+**Değişenler:**
+
+| Ne | Neden |
+|---|---|
+| Sipere dönüş yeniden yazıldı: tehlike **bütün rakiplere** göre (en fazla 8), kafa ortası + iki kenarı + göğüs | Eskisi sadece atış hedefine ve AA hedefine bakıyordu; kendi atışından sonraki ölümlerin üçte biri (193'ün 60'ı) başka birindendi. |
+| Aday noktalar: son 4 sn'de durduğun yerler (16) **+ çevrendeki noktalar** (7 yön × 40 / 80 / 120 birim), yakından uzağa. Hepsine düz çizgide yürünebilmeli; zemini basamaktan (18 birim) derin olan noktaya gidilmez | Son 3 sn hep açıktaysan geçmişte siper yoktu (45 atışın 14'ü). Köşeyi dönüp geldiysen eski noktaya düz yürünmez (duvara yürüyüp açıkta kalırdın); düşersen havada kalırsın (havadayken rakiplerin isabeti %81). |
+| **Yön tuşların geri çekilmeyi iptal etmez**; zıplarsan iptal olur. Takılırsan (0.25 sn hareketsiz) biter; noktadaysan (arkası duvar) "varıldı" sayılır | Başlayan 37 geri çekilmenin 11'i yön tuşuyla 0.5 sn içinde bitiyordu (17'si hedef ölünce hemen bitti, 4'ü noktaya vardı: 60 birim ~0.5 sn, 117 birim ~0.8 sn). En fazla 1.3 sn sürer. |
+| Yeni: **vurulunca sipere dönüş** (`hit_cover`). Öldürmeyen mermi yedin, scout / AWP elinde: silah hazır değilse ya da vurana öldürücü atışın yoksa hemen, varsa 0.25 sn içinde ateş edemediysen en yakın güvenli noktaya | Öldürmeyen 228 isabetten sonraki 2 sn'de ölüm %50; vuranı vuramadığın durumda sen onu %23, o seni %45 öldürüyor. |
+| Yeni deney ölçüsü **`after`**: plan bulunan olaydan (atış / vurulma) sonraki 3 sn'nin puanı: kill +1, ölüm −1. A kolunda plan kurulur ama uygulanmaz (loga "ölçüm" satırı), B kolunda uygulanır | Can başına kill çok oynak; `retreat2` ve `retreat3`'te iki kol aynı davranırken karar çıktı. Bu ölçü mekanizmanın kendisini ölçer, olay tanımı iki kolda aynı. Sadece ölüm sayılsaydı kaçmak hep kazanırdı (kaçarken kaybedilen kill görünmezdi); o yüzden kill de sayılır. Atışın kendi hedefinin ilk 0.5 sn'deki ölümü puan değil. |
+| Düzeltme: oyun yeniden açılınca eksi puan toplamı okunmuyordu (0 kalıyordu) | Puan ölçülerinde (`peek`, `after`) toplam eksi olabilir; yeniden yüklemede eksideki kol nötr görünürdü. Yeniden yükleme artık testte (kayıtlı sayım, kabul edilen aday, hazır kararlar). |
+| `retreat3` listeden çıktı (kayıtlı kararı okunmaz); `retreat4` (atıştan sonra) ve `hit_cover` (vurulunca) sıfırdan ölçülür | 25 + 25 olayda karar; beraberlikte eski ayar kalır; can başına kill bekçisi ikisinde de geçerli. |
+
+Şu an çalışan deneyler: `unsafe_head`, `retreat4`, `hit_cover`. B canlarında lua atıştan / vurulmadan sonra seni 1.3 sn'ye kadar kendisi yürütür.
+
+Değişmeyenler: Min. damage 100, roll'u lua açmaz, DT / Hide shots seçimi (Hide shots: isabet %78, K/D 1.07; DT: %62, 0.72).
+
+Test: 467 kontrol.
+
 **V1.0.106** (V1.0.105 logu: 21 dk DM, dm_hvh_fysnow_bc. **85 kill / 85 ölüm**, K/D 1.00. Hata satırı yok.)
 
 | Deney | Sonuç | Veri |
