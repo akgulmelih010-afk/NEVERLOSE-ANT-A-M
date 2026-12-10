@@ -186,7 +186,7 @@ local function nykle_main()
 
 local SCRIPT = "Nykle.win"
 -- Her guncellemede artar; yuklenince konsola yazilir ki hangi surumun calistigi belli olsun.
-local VERSION = "1.0.108"
+local VERSION = "1.0.109"
 -- V1.0.41 (istek): log dosyasi her yeni surumde sifirdan baslar; dosyada bu surumun yukleme satiri yoksa eski
 -- oturumlar atilir (karisik olmasin).
 -- V1.0.55: hangi surumun dosyasi oldugu veritabaninda da tutulur (uzun bir oturumda yukleme satiri 1 MB / 13000 satir
@@ -208,18 +208,6 @@ local atan2 = math.atan2 or math.atan
 
 local function finite(v)
     return type(v) == "number" and v == v and v > -huge and v < huge
-end
-
--- pcall'li cagri: hata verirse nil doner (en fazla 4 deger).
-local function try(fn, ...)
-    if type(fn) ~= "function" then
-        return nil
-    end
-    local ok, a, b, c, d = pcall(fn, ...)
-    if ok then
-        return a, b, c, d
-    end
-    return nil
 end
 
 -- Sabitler (LuaJIT'te ana govdede en fazla 200 yerel degisken olabildigi icin tek tabloda).
@@ -244,6 +232,27 @@ local K = {
     DT_PAIR_MIN = 60,        -- hasar; DT ciftinin oldurucu sayilmasi icin tek govde mermisinin en azi (V1.0.26)
     MOVETYPE_LADDER = 9,
 }
+
+-- V1.0.109 (log denetimi): try() hatalari sessizdi. Sayi ve pencerenin ilk hatasi "dbg yuk" satirina yazilir
+-- (bkz. K.perf.report), satirdan sonra sifirlanir.
+K.tries = { fail = 0, first = nil }
+
+-- pcall'li cagri: hata verirse nil doner (en fazla 4 deger).
+local function try(fn, ...)
+    if type(fn) ~= "function" then
+        return nil
+    end
+    local ok, a, b, c, d = pcall(fn, ...)
+    if ok then
+        return a, b, c, d
+    end
+    local t = K.tries
+    t.fail = t.fail + 1
+    if t.first == nil then
+        t.first = tostring(a)
+    end
+    return nil
+end
 
 -- Deney motoru (V1.0.81): can basina A / B. Bir aday bir ya da birkac menu salterinin baska degeridir; B canlarinda
 -- Element:get o salter icin "over"daki degeri dondurur (menudeki deger ve config degismez). V1.0.90: on kulvar ayni
@@ -1747,7 +1756,8 @@ menu.head_only      = grp.resolver:switch("Head unless body kills (snipers)", tr
 menu.exposed_body   = grp.resolver:switch("  » Body 70+ while an enemy sees you", false, function() return on(menu.head_only) end)
 -- V1.0.108 (istek: "deneyebilirsin"): siperli govde atisi (bkz. K.cover.rule). Yukaridaki secenegin siper sartli hali:
 -- govde 70+ aliyor ama oldurmuyor, aimbot kafaya sikmadi ve yakininda guvenli nokta var -> Min. damage gecici 70, atistan
--- sonra sipere donus zorunlu. Deney motorunun adayi (cover_body); varsayilan kapali, motor acip kapatir.
+-- sonra sipere donus zorunlu. Varsayilan kapali. V1.0.109: deney listesinden cikti (bkz. K.xp.init, cover_body
+-- yorumu); sadece sen acarsan calisir.
 menu.cover_body     = grp.resolver:switch("  » Body 70+ when cover is near (then run to it)", false, function() return on(menu.head_only) end)
 -- V1.0.26: scout DT iki mermi atar; govde 86 x 2 >= can ise cift oldurucudur, kafa beklenmez (bkz. apply_body_aim).
 -- V1.0.45: geri geldi. V1.0.34'te "ikinci mermi yok" diye kaldirilmisti; ama V1.0.30-33'te 9 cift govde atisinin 7'si
@@ -2305,6 +2315,54 @@ end
         return speed2d(enemy) >= exposure.peek_speed
     end
 
+    -- Kafa noktasi. Fake duck'ta kafa egilip kalkar; dusman kafayi ayakta yuksekliginde de gorur.
+    local function own_head(lp)
+        local head = hitbox_of(lp, 0)
+        if head == nil then
+            return nil
+        end
+        local base = fd_on() and origin_of(lp) or nil
+        if base ~= nil and head.z < base.z + 64 then
+            head = vector(head.x, head.y, base.z + 64)
+        end
+        return head
+    end
+
+    -- Tehdit disindaki bir dusmana bakis: kafani goruyorsa (ya da hiziyla birazdan gorecekse) others / sight
+    -- isaretlenir, gormuyorsa kaydi silinir.
+    local function visit(pick, head, now)
+        local eye = eye_of(pick)
+        if eye ~= nil and head_visible_to(pick, eye, head, 0, 0, 0) then
+            exposure.others[pick] = now
+            mark_sight(pick, now)
+            exposure.enemy_peek = exposure.enemy_peek or peeking_us(pick, pick, now)
+            return
+        end
+        local ahead = eye ~= nil and enemy_eye_ahead(pick, eye) or nil
+        if ahead ~= nil and head_visible_to(pick, ahead, head, 0, 0, 0) then
+            exposure.others[pick] = now
+            exposure.peeked = true
+        else
+            exposure.others[pick] = nil
+        end
+    end
+
+    -- V1.0.109: tek dusmana dogrudan bakis (sirasi beklenmez; whitelist beklemesi kullanir, bkz. resolver.wait_apply).
+    -- Donus: kafani simdi goruyor mu. Gorduyse others / sight isaretlenir.
+    exposure.check = function(enemy)
+        local lp = local_player()
+        local head = (exposure.available and lp ~= nil) and own_head(lp) or nil
+        local eye = head ~= nil and eye_of(enemy) or nil
+        if eye == nil or not head_visible_to(enemy, eye, head, 0, 0, 0) then
+            return false
+        end
+        local now = tickcount()
+        exposure.others[enemy] = now
+        mark_sight(enemy, now)
+        exposure.any = true
+        return true
+    end
+
     update_exposure = function(lp, cmd)
         if not exposure.available then
             return
@@ -2315,15 +2373,10 @@ end
         end
         exposure.tick = now
         exposure.now, exposure.soon, exposure.peeked, exposure.enemy_peek = false, false, false, false
-        local head = hitbox_of(lp, 0)
+        local head = own_head(lp)
         if head == nil then
             exposure.any, exposure.others = false, {}
             return
-        end
-        -- Fake duck'ta kafa egilip kalkar; dusman kafayi ayakta yuksekliginde de gorur.
-        local base = fd_on() and origin_of(lp) or nil
-        if base ~= nil and head.z < base.z + 64 then
-            head = vector(head.x, head.y, base.z + 64)
         end
 
         local threat = aa_threat()
@@ -2356,23 +2409,22 @@ end
                 candidates[#candidates + 1] = enemy
             end
         end
-        for _ = 1, min(2, #candidates) do
-            exposure.turn = exposure.turn % #candidates + 1
-            local pick = candidates[exposure.turn]
-            local eye = eye_of(pick)
-            if eye ~= nil and head_visible_to(pick, eye, head, 0, 0, 0) then
-                exposure.others[pick] = now
-                mark_sight(pick, now)
-                exposure.enemy_peek = exposure.enemy_peek or peeking_us(pick, pick, now)
-            else
-                local ahead = eye ~= nil and enemy_eye_ahead(pick, eye) or nil
-                if ahead ~= nil and head_visible_to(pick, ahead, head, 0, 0, 0) then
-                    exposure.others[pick] = now
-                    exposure.peeked = true
-                else
-                    exposure.others[pick] = nil
-                end
-            end
+        -- V1.0.109 (C6 benzetimi): tehdit disindaki dusmanlar guncelleme basina ikiser sirayla bakiliyordu; seni gormeye
+        -- baslayan dusman 6 dusmanda 5, 11'de 9, 16'da 15 tick gec fark ediliyordu (tehdit 1 tick'te) ve vurdugunda log
+        -- "gormedi" diyordu. Simdi guncelleme basina adaylarin ucte biri (en az 3, en fazla 5): tam tur 6 dusmanda 4,
+        -- 11'de 6, 16+'da 6-10 tick. Tehdit degistiyse eski tehdide ilk bakilir: seni hala goruyorsa (2 -> 3 gecisinde 2
+        -- goruyorken) 2-8 tick "kimse gormuyor" sayilmaz.
+        local count = #candidates
+        local budget = min(count, max(3, min(5, floor((count + 2) / 3))))
+        local prev = exposure.prev_threat
+        exposure.prev_threat = threat_index
+        if prev ~= nil and prev ~= threat_index and present[prev] and budget > 0 then
+            visit(prev, head, now)
+            budget = budget - 1
+        end
+        for _ = 1, budget do
+            exposure.turn = exposure.turn % count + 1
+            visit(candidates[exposure.turn], head, now)
         end
         exposure.any = false
         for index, seen in pairs(exposure.others) do
@@ -2613,9 +2665,22 @@ rage_scope = function(class)
     if expected ~= nil and selected == expected then
         return selected
     end
+    -- V1.0.109 (denetim C7): menu kapaliyken secici baska gruptaysa grup ayarli kurallar (Min. damage, hit chance,
+    -- safe point, quick stop, avoid unsafe) sessizce yazilmiyordu. Dakikada en fazla bir satir, atlanan cagri sayisiyla.
+    if expected ~= nil and type(selected) == "string" and on(menu.enabled) and try(ui.is_menu_open) ~= true then
+        local note = K.scope_note
+        note.n = note.n + 1
+        local now = realtime()
+        if note.at == nil or now < note.at or now - note.at >= 60 then
+            print(("[%s] silah grubu: menude '%s' secili, elindeki silahin grubu '%s'; grup ayarli kurallar (Min. damage, hit chance, safe point, quick stop) bu sirada yazilmiyor (%d cagri)"):format(
+                SCRIPT, selected, expected, note.n))
+            note.at, note.n = now, 0
+        end
+    end
     return nil
 end
 end
+K.scope_note = { at = nil, n = 0 }
 
 -- Hedeften en az 35 birim yukaridaysak kafa onun icin acikta kalir.
 local safe_head_active
@@ -3801,11 +3866,14 @@ local function stat_for(state)
     return entry
 end
 
-local function process_pending_misses()
+-- V1.0.109 (denetim C11): force = olum aninda bekleyenlerin hepsi islenir. Olmeden hemen once (MISS_WINDOW icinde)
+-- kafanin yanindan gecen baska dusmanin mermisi round sunucusunda hic sayilmiyordu (round basi listeyi siliyordu);
+-- seni olduren dusmaninki player_hurt'te zaten dusulur.
+local function process_pending_misses(force)
     local now = realtime()
     for i = #pending_misses, 1, -1 do
         local miss = pending_misses[i]
-        if now < miss.time or now - miss.time > K.MISS_WINDOW then
+        if force or now < miss.time or now - miss.time > K.MISS_WINDOW then
             table.remove(pending_misses, i)
             if now >= miss.time then
                 local entry = stat_for(miss.state)
@@ -5070,6 +5138,16 @@ resolver.wait_apply = function(class, present)
         end
         local free = profile == nil or cooling or seen or mine or (duel and (not air or w.ticks >= wait.duel_max))
         local fake = profile ~= nil and profile.defensive_now
+        -- V1.0.109 (C6 benzetimi): tehdit disindaki dusmanin gorusu sirayla bakildigi icin gec gelir; seni goren dusman
+        -- bu arada whitelist'te tutuluyordu (6 dusmanda ort. 1.6, en fazla 4 tick; 11 dusmanda 4 / 8 tick ates yok).
+        -- Tutulacak dusmana iki tick'te bir dogrudan bakilir.
+        if not free and (fake or w.ticks > 0) and exposure.check ~= nil
+            and (w.checked == nil or now < w.checked or now - w.checked >= 2) then
+            w.checked = now
+            if exposure.check(enemy) then
+                seen, free = true, true
+            end
+        end
         -- V1.0.47 (v46: sahte kayda giden atislar "bekleme yok" sebebi bilinmeden gitti): kayit sahteyken beklenmiyorsa
         -- sebebi tutulur; atis satirina "bekleme yok: <sebep>" yazilir.
         if fake and free then
@@ -9176,7 +9254,7 @@ do
     -- V1.0.40: senin orijinal degerlerin veritabaninda da tutulur: oyun cokup shutdown calismazsa config.cfg'ye 4:3 /
     -- golgesiz yazilmis olur, sonraki yuklemede "eski deger" artik bizimkiyle ayni gorunurdu. Geri yazilinca silinir.
     local DB_KEY = "nykle_win_gs_cvars"
-    local saved, last = {}, -1000
+    local saved, last, dirty = {}, -1000, false
     do
         local ok, stored = pcall(database.read, DB_KEY)
         if ok and type(stored) == "table" then
@@ -9193,6 +9271,7 @@ do
             copy[k] = v
         end
         pcall(database.write, DB_KEY, next(copy) ~= nil and copy or nil)
+        dirty = true
     end
 
     local function obj(name)
@@ -9288,6 +9367,15 @@ do
         local quiet = enabled and nlog.quiet
         hold("developer", quiet and 0 or nil, false)
         hold_blind("con_notifytime", quiet and 0 or nil, 8)
+        -- V1.0.109 (denetim C7): senin eski degerlerin ancak oyun duzgun kapaninca diske yaziliyordu; oyun cokerse
+        -- (bu kaydin var olma sebebi) kayboluyordu. Kayit degistiyse bu turun sonunda bir kez diske yazilir (nadir).
+        if dirty then
+            dirty = false
+            local ok, flush = pcall(function() return database.flush end)
+            if ok and type(flush) == "function" then
+                pcall(flush)
+            end
+        end
     end
 
     listen("paint", protect("aspect / fps", update))
@@ -10838,6 +10926,7 @@ listen("player_death", protect("player_death", function(e)
     end
     local victim, attacker = userid_index(e.userid), userid_index(e.attacker)
     if victim == lp then
+        process_pending_misses(true)
         if on(menu.enabled) and attacker ~= nil and attacker ~= lp and is_enemy(attacker) then
             count_kd("deaths")
             -- Sniper "sadece kafa" kuraliyla ates etmeden beklerken olduysen ogrenilir (bkz. resolver.held).
@@ -11460,7 +11549,8 @@ D.fire_info = function(e, target)
         lp ~= nil and D.me(lp) or "ben ?")
 end
 
-D.no_shot = function(enemy, v, lp, now)
+-- V1.0.109: sikmama sebepleri tek yerde (dbg sikmadi ve dbg vurulma-detay ayni listeyi yazar). Doner: metin, MD.
+D.why = function(enemy, v, lp)
     local reasons = {}
     local md = active_min_damage()
     local best = max(v.dh or 0, v.db or 0)
@@ -11521,9 +11611,14 @@ D.no_shot = function(enemy, v, lp, now)
     if get("force_safe") == true or plist_get(enemy, PL.SAFE) == "On" then
         reasons[#reasons + 1] = "safe point Force (guvenli nokta yoksa ates yok)"
     end
+    return #reasons > 0 and table.concat(reasons, ", ") or "sebep bilinmiyor", md
+end
+
+D.no_shot = function(enemy, v, lp, now)
+    local why, md = D.why(enemy, v, lp)
     return ("[%s] dbg sikmadi: %s %.2fs vurulabilir (kafa %d, govde %d hasar), ates yok | %s | MD %s hc %s | %s | %s | %s | %s | %s"):format(
         SCRIPT, player_name(enemy), (now - v.first) * tick_interval(), round(v.dh or 0), round(v.db or 0),
-        #reasons > 0 and table.concat(reasons, ", ") or "sebep bilinmiyor", finite(md) and tostring(round(md)) or "?",
+        why, finite(md) and tostring(round(md)) or "?",
         D.setting("RAGE", "Aimbot", "Minimum hit chance"), D.ready(lp), D.where(enemy, lp), D.rec(enemy),
         D.plist(enemy), D.me(lp))
 end
@@ -11651,7 +11746,7 @@ D.mine = function()
     if m == nil then
         m = { ticks = 0, forced = 0, setup = 0, pred = 0, both = 0, net = 0, dt = 0, tp = 0, tp_hit = 0,
             tp_last = teleport.last, switching = 0, knife = 0, partial = 0, partial_seen = 0, pose = 0, def_ends = 0,
-            def_end_at = charge.def_end }
+            def_end_at = charge.def_end, st = {}, st_seen = {}, st_order = {} }
         D.my = m
     end
     return m
@@ -11673,8 +11768,22 @@ D.track = function(lp, now)
     -- V1.0.39: DT yarim sarjda (sunucuda donuk) gecen tick'ler, bunlarin goruluyorken olanlari, sarj pozu, defensive
     -- bitisleri (her biri bir sarj demek).
     local partial = dt_on() and charge.value > 0 and charge.value < 1
+    local seen = seen_by_enemy()
     m.partial = m.partial + (partial and 1 or 0)
-    m.partial_seen = m.partial_seen + ((partial and seen_by_enemy()) and 1 or 0)
+    m.partial_seen = m.partial_seen + ((partial and seen) and 1 or 0)
+    -- V1.0.109 (log denetimi): AA durumu basina canli tick ve goruluyorken tick (olum satirlarindaki durum dagilimini
+    -- okumak icin payda; "Moving'de cok oluyoruz" ancak Moving'de ne kadar gorulduguyle karsilastirilinca anlamli).
+    local state = current.state
+    if state ~= nil then
+        if m.st[state] == nil then
+            m.st[state], m.st_seen[state] = 0, 0
+            m.st_order[#m.st_order + 1] = state
+        end
+        m.st[state] = m.st[state] + 1
+        if seen then
+            m.st_seen[state] = m.st_seen[state] + 1
+        end
+    end
     m.pose = m.pose + (current.pose and 1 or 0)
     if charge.def_end ~= nil and charge.def_end ~= m.def_end_at then
         m.def_end_at, m.def_ends = charge.def_end, m.def_ends + 1
@@ -11902,6 +12011,11 @@ listen("player_hurt", protect("detailed log player_hurt", function(e)
     local mine = "sen onu vuramiyordun"
     if v ~= nil and now >= v.last and now - v.last <= D.vis_gap then
         mine = ("sen onu %.2fs vurulabilir gordun, %d ates"):format((v.last - v.first) * tick_interval(), v.fired)
+        -- V1.0.109 (log denetimi): vurulabilirken hic sikmadiysan sebebi bu satirda (dbg sikmadi satiri ancak
+        -- D.see_after sn sonra ve gorunurluk basina bir kez yaziliyordu; vuruldugun andaki sebep yoktu).
+        if v.fired == 0 then
+            mine = mine .. " | sikmama sebebi: " .. D.why(attacker, v, lp)
+        end
     end
     -- V1.0.50: her vurulmada duvardan mi geldi (iz): duvardan kafa olumlerinin payini olcmek icin payda (acik / duvar).
     local wall = ""
@@ -12016,12 +12130,24 @@ D.round_begin = function(no_header)
             if m.switching > 0 or m.knife > 0 then
                 extra = (" (silah degisirken %d, bicakli yakinken %d)"):format(m.switching, m.knife)
             end
-            print(("[%s] dbg sen ozeti: %d tick canli, DT acik %d | defensive zorlanan %d tick%s, gorulen: setup %d / predict %d / net_update %d, zorlanip gorulen %d | teleport %d, sonrasi 1.5 sn icinde vurulma %d%s | yarim sarj %d tick (goruluyorken %d), sarj pozu %d, defensive bitisi %d | sarj tavani %d, taban farki %d%s | lby taraf %d/%d"):format(
+            -- V1.0.109: AA durumu basina tick (toplam/goruluyorken), cok olandan aza.
+            local states = {}
+            for _, state in ipairs(m.st_order or {}) do
+                states[#states + 1] = state
+            end
+            table.sort(states, function(a, b)
+                return m.st[a] > m.st[b] or (m.st[a] == m.st[b] and a < b)
+            end)
+            for i, state in ipairs(states) do
+                states[i] = ("%s %d/%d"):format(state, m.st[state], m.st_seen[state])
+            end
+            print(("[%s] dbg sen ozeti: %d tick canli, DT acik %d | defensive zorlanan %d tick%s, gorulen: setup %d / predict %d / net_update %d, zorlanip gorulen %d | teleport %d, sonrasi 1.5 sn icinde vurulma %d%s | yarim sarj %d tick (goruluyorken %d), sarj pozu %d, defensive bitisi %d | sarj tavani %d, taban farki %d%s | lby taraf %d/%d%s"):format(
                 SCRIPT, m.ticks, m.dt, m.forced, extra, m.setup, m.pred, m.net, m.both, m.tp, m.tp_hit,
                 teleport.off and " (teleport bu harita kapali)" or "", m.partial, m.partial_seen, m.pose, m.def_ends,
                 charge.full or 0, (charge.base or charge.offset or 0) - (charge.offset or 0),
                 (charge.low_fixes or 0) > 0 and (", taban duzeltildi %d kez"):format(charge.low_fixes) or "",
-                own.aa.lby_same, own.aa.lby_n))
+                own.aa.lby_same, own.aa.lby_n,
+                #states > 0 and (" | durum tick (toplam/goruluyorken): " .. table.concat(states, ", ")) or ""))
             charge.low_fixes = 0
             -- V1.0.53: LBY taraf uyumu round basina (yakin %50 = sizinti yok; %90+ ya da %10- = LBY tarafi ele veriyor).
             own.aa.lby_same, own.aa.lby_n = 0, 0
@@ -12216,12 +12342,17 @@ K.perf.init = function()
                     inner[#inner + 1] = ("%s %d"):format(name, round(P.s[name]))
                 end
             end
-            print(("[%s] dbg yuk: %d kare, ort %.1f ms (%d fps), en uzun %d ms, 50 ms ustu %d, 200 ms ustu %d | lua %d ms / %d sn (%%%.1f) | en agir: %s | 8 ms ustu cagri %d%s%s%s"):format(
+            -- V1.0.109: try() hatalari (bkz. K.tries).
+            local tries = K.tries
+            local fails = tries.fail > 0 and (" | api hatasi %d (ilk: %s)"):format(tries.fail,
+                tostring(tries.first or "?"):sub(1, 120)) or ""
+            tries.fail, tries.first = 0, nil
+            print(("[%s] dbg yuk: %d kare, ort %.1f ms (%d fps), en uzun %d ms, 50 ms ustu %d, 200 ms ustu %d | lua %d ms / %d sn (%%%.1f) | en agir: %s | 8 ms ustu cagri %d%s%s%s%s"):format(
                 SCRIPT, P.frames, avg, round(1000 / max(0.001, avg)), round(P.max), P.over50, P.over200, round(P.lua),
                 round(seconds), P.lua / (seconds * 10), #tops > 0 and table.concat(tops, ", ") or "olculemedi",
                 slow, slow_name ~= nil and (" (en uzun: %s %d ms)"):format(slow_name, round(slow_max)) or "",
                 (ok_m and finite(kb)) and (" | bellek %.1f MB"):format(kb / 1024) or "",
-                #inner > 0 and (" | setup_command ici: " .. table.concat(inner, ", ")) or ""))
+                #inner > 0 and (" | setup_command ici: " .. table.concat(inner, ", ")) or "", fails))
         end
         for _, name in ipairs(P.SECTIONS) do
             P.s[name] = 0
@@ -13380,10 +13511,12 @@ K.xp.init = function()
         -- sipere donuse dayaniyor; donus ise yaramiyorsa bu aday da olculmeden bekler (yeniden tasarlanir), (2) ayni anda
         -- en fazla 4 deney kurali (unsafe_head, retreat4, hit_cover, peek_self). gate: kendi olcusu iyi olsa da can
         -- basina kill z <= -1 ise kabul edilmez (Min. damage istisnasi: ihtiyatli).
-        { id = "cover_body", lane = "hareket", kind = "after", event = "body", window = 5, min = 25, cap = 3, gate = true,
-            set = { cover_body = true },
-            needs = function() return K.xp.stat("retreat4").st == "B" end,
-            name = "siper varken kafa olduremiyorsa govde 70+ icin Min. damage 70, ardindan sipere kos (scout / AWP)" },
+        -- V1.0.109: cover_body listeden cikti (kod duruyor, salter varsayilan kapali). Kosullari canlarin ~%4'unde
+        -- saglaniyor: yeni kuralla karar icin kol basina 120 olayli can = ~3000 can (~20 saat) gerekir, yani hic karar
+        -- veremezdi; o sure boyunca canlarin yarisinda Min. damage 70 istisnasi calisirdi. Ayrica lua'nin oldurucu
+        -- hasar tahmini (3 merkez nokta, 4 tick'te bir) aimbot'unkinden dusuk: 8 logda gorunurlukteki ilk atislarin
+        -- 210 / 381'i (%55) lua "ates-hakki yok" derken gitti. Kosul "aimbot kafaya sikmadi"yi yanlis okuyabilir.
+        -- Geri cekilme (retreat4) kabul edilirse yeniden tasarlanir.
         -- V1.0.105: dort aday veriyle (z esigi beklenmeden) listeden cikarildi. Bunlar B kolunda oyunu kotulestiriyordu;
         -- ayni anda calistiklari icin canlarin cogunda en az biri acikti (son 3 log, 62 can: dordunden 0-1'i acikken
         -- K/D 1.62, 2'si acikken 0.93, 3-4'u acikken 0.45; adaylar kotu gorundukleri icin secildi, fark abartili okunur).
@@ -13414,7 +13547,11 @@ K.xp.init = function()
             name = "AI peek sadece gercek kayitta baslar (rakip defensive'deyken yola cikmaz)" },
         -- V1.0.108 (istek: "quick peek tusunu arada sirada kendin de devreye sokabilirsin"): kendiliginden AI peek (bkz.
         -- ai_peek, "kendiliginden"). Peek tusu basiliyken K/D 1.33, degilken 0.78 (8 log); AI peek duellolarinin %73'u
-        -- kazaniliyor; ama DM'de tus neredeyse hic basilmiyor (V1.0.90 oturumu: 36 dakikada 1 peek). Lua tusa basamaz;
+        -- kazaniliyor; ama DM'de tus neredeyse hic basilmiyor (V1.0.90 oturumu: 36 dakikada 1 peek).
+        -- V1.0.109 duzeltmesi (bagimsiz denetim): bu iki sayi aday icin kanit degil. Tuslu K/D (32 / 24) secim etkisi
+        -- ve tek bir loga dayali (guven araligi 0.79-2.26); atis basina kill iki tarafta ayni. AI peek yola cikis basina
+        -- %63 (62 peek; 24 isabet, 17 atissiz, 17'si 6 sn icinde olum), %73 degil. Aday yine de olculur (deneyin
+        -- amaci bu), dogru olcuyle: olayli can. Lua tusa basamaz;
         -- tusun yaptigi isi (yana cik, oldurucu atisi at, geri don) AI peek'le kendisi baslatir: scout / AWP elinde,
         -- tusa basmadan duruyorsun, kimse kafani gormuyor ve yanda (60 birime kadar) oldurucu atis var.
         -- Olcu: baslama kosullarinin saglandigi olaydan sonraki 3 sn'nin puani (kill +1, olum -1); A kolunda tarama
@@ -13489,14 +13626,15 @@ K.xp.init = function()
         return ((g % 2 == 0) == (parity % 2 == 1)) and "b" or "a"
     end
 
+    -- V1.0.109: kk = can basina kill'lerin kareleri toplami (varyans icin); look = adayin siradaki bakisi (1-3).
     local function new_arm()
-        return { l = 0, k = 0, n = 0, x = 0, q = 0 }
+        return { l = 0, k = 0, kk = 0, n = 0, x = 0, q = 0 }
     end
 
     xp.stat = function(id)
         local st = xp.s[id]
         if st == nil then
-            st = { st = nil, a = new_arm(), b = new_arm() }
+            st = { st = nil, look = 1, a = new_arm(), b = new_arm() }
             xp.s[id] = st
         end
         return st
@@ -13561,17 +13699,48 @@ K.xp.init = function()
         xp.over = over
     end
 
+    -- V1.0.109 (istatistik denetimi: 8 log / 350 can ile kurulan benzetim, 20.000 tekrar): karar kurali degisti.
+    -- Eski kural (her canda z >= 2 kabul, z <= -1 ret; ornek dolunca z >= 1 kabul, fair'de z >= 0) hic etkisi olmayan
+    -- adayi %13-25 (fair'de %41-45) olasilikla kabul ediyordu; can basina kill z'si Poisson varyansi varsayiyordu
+    -- (gercekte varyans ortalamanin 1.73 kati: z 1.3 kat sisik). Bugune kadarki 26 kararin 8'i kabuldu; hic etkisi
+    -- olmayan adaylarla da ~5.4 kabul beklenirdi. Yeni kural (grup-sirali test):
+    --   * aday basina N birim (kol basina; kind'e gore xp.SEQ.N), uc bakis: N/3, 2N/3, N;
+    --   * bakis j'de esik C[j] = 2.90 / 2.05 / 1.68 (O'Brien-Fleming tipi, tek yonlu %5);
+    --   * z >= C[j] (kill disindaki olculerde ayrica can basina kill z >= 0) -> B kabul;
+    --   * ilk iki bakista z < 0 -> A kalir; son bakista esik gecilmediyse A kalir; arada -> sonraki bakis;
+    --   * varyans verinin kendisinden (Welch); guvenlik: iki kolda 30+ can ve can basina kill z <= -3 -> A.
+    -- Etkisiz aday en fazla ~%5, %10 kotu aday %1'in altinda kabul edilir; can basina kill'de +%30-40'lik etki ~430-470
+    -- canda (~3 saat oyun) bulunur, %10-20'lik etki 10 saatte bile guvenilir bulunamaz (o zaman A kalir: guvenli
+    -- taraf). Bedel: karar eskisinden 3-4 kat gec gelir. Listedeki min / cap / fair / gate alanlari eski kuralin;
+    -- artik okunmuyor (verilmis kararlarin kaydi icin duruyor).
+    xp.SEQ = { C = { 2.90, 2.05, 1.68 }, SAFETY_Z = -3, SAFETY_L = 30, FLOOR = 1e-4,
+        N = { kpl = 300, after = 120, harm = 360, airharm = 300, kps = 420, peek = 120 },
+        UNIT = { kpl = "can", after = "olayli can", harm = "mermi", airharm = "can", kps = "atis", peek = "peek" } }
+
     local function size(c, r)
         return c.kind == "kpl" and r.l or r.n
     end
 
-    -- Can basina kill farki (pozitif = B daha iyi).
-    xp.zk = function(a, b)
-        if a.l < 1 or b.l < 1 or a.k + b.k <= 0 then
+    -- Ortalama farki (B - A) / standart hata, ornek varyansiyla (en az FLOOR). Bir kolda 2'den az birim varsa 0.
+    local function welch(an, ax, aq, bn, bx, bq)
+        if an < 2 or bn < 2 then
             return 0
         end
-        local pooled = (a.k + b.k) / (a.l + b.l)
-        return (b.k / b.l - a.k / a.l) / sqrt(pooled * (1 / a.l + 1 / b.l))
+        local fl = xp.SEQ.FLOOR
+        local va = max((aq - ax * ax / an) / (an - 1), fl)
+        local vb = max((bq - bx * bx / bn) / (bn - 1), fl)
+        return (bx / bn - ax / an) / sqrt(va / an + vb / bn)
+    end
+    xp.welch = welch
+
+    -- Adayin bakis j'deki birim sayisi (kol basina).
+    xp.checkpoint = function(c, j)
+        return math.ceil(j * (c.N or xp.SEQ.N[c.kind] or 300) / 3)
+    end
+
+    -- Can basina kill farki (pozitif = B daha iyi).
+    xp.zk = function(a, b)
+        return welch(a.l, a.k, a.kk or 0, b.l, b.k, b.kk or 0)
     end
 
     -- Adayin kendi olcusu (pozitif = B daha iyi).
@@ -13580,24 +13749,13 @@ K.xp.init = function()
         local a, b = st.a, st.b
         if c.kind == "kpl" then
             return xp.zk(a, b)
+        elseif c.kind == "kps" then
+            -- Atis basina kill (0 / 1): kareler toplami toplamin kendisi.
+            return welch(a.n, a.x, a.x, b.n, b.x, b.x)
         end
-        if a.n < 2 or b.n < 2 then
-            return 0
-        end
-        if c.kind == "kps" then
-            -- Atis basina kill: oran farki (ortak oranla).
-            local p = (a.x + b.x) / (a.n + b.n)
-            if p <= 0 or p >= 1 then
-                return 0
-            end
-            return (b.x / b.n - a.x / a.n) / sqrt(p * (1 - p) * (1 / a.n + 1 / b.n))
-        end
-        local ma, mb = a.x / a.n, b.x / b.n
-        local va = max(a.q / a.n - ma * ma, 0.0004) * a.n / (a.n - 1)
-        local vb = max(b.q / b.n - mb * mb, 0.0004) * b.n / (b.n - 1)
+        local z = welch(a.n, a.x, a.q, b.n, b.x, b.q)
         -- Zarar olculerinde dusuk iyi; puan olculerinde (peek, after) yuksek iyi.
-        local z = (ma - mb) / sqrt(va / a.n + vb / b.n)
-        return (c.kind == "peek" or c.kind == "after") and -z or z
+        return (c.kind == "harm" or c.kind == "airharm") and -z or z
     end
 
     xp.text = function(c)
@@ -13612,14 +13770,15 @@ K.xp.init = function()
             elseif c.kind == "peek" then
                 return ("%d can %d peek puan %+.2f"):format(r.l, r.n, r.n > 0 and r.x / r.n or 0)
             elseif c.kind == "after" then
-                -- Puan -1 / 0 / +1: toplam (x) = kazanc - kayip, kareler toplami (q) = kazanc + kayip. Kayip: olaydan
-                -- sonra oldun ve kill alamadin; kazanc: kill aldin ve olmedin (ikisi birden ya da hicbiri 0 puan).
-                return ("%d can %d olay puan %+.2f (%d kayip, %d kazanc)"):format(r.l, r.n, r.n > 0 and r.x / r.n or 0,
-                    floor((r.q - r.x) / 2 + 0.5), floor((r.q + r.x) / 2 + 0.5))
+                -- V1.0.109: birim olayli can; puan = canin ilk olayindan sonraki kill sayisi, o canda olduysen -1.
+                return ("%d can %d kill, %d olayli can, olaydan sonra puan %+.2f"):format(r.l, r.k, r.n,
+                    r.n > 0 and r.x / r.n or 0)
             end
             return ("%d can %d kill"):format(r.l, r.k)
         end
-        return ("A %s | B %s | z %+.1f | kill/can z %+.1f"):format(arm(st.a), arm(st.b), xp.z(c), xp.zk(st.a, st.b))
+        local look = st.look or 1
+        return ("A %s | B %s | z %+.1f | kill/can z %+.1f | bakis %d/3: kol basina %d %s"):format(arm(st.a), arm(st.b),
+            xp.z(c), xp.zk(st.a, st.b), look, xp.checkpoint(c, look), xp.SEQ.UNIT[c.kind] or "birim")
     end
 
     xp.judge = function(c)
@@ -13627,30 +13786,36 @@ K.xp.init = function()
         if st.st ~= nil then
             return
         end
-        local a, b = st.a, st.b
+        local a, b, S = st.a, st.b, xp.SEQ
+        local zk, z = xp.zk(a, b), xp.z(c)
         local verdict, why
-        -- Can basina kill bekcisi: her canda bakmak yanlis ret olasiligini buyutur; iki kolda 20+ can varken ve 10 canda
-        -- bir bakilir.
-        if a.l >= 20 and b.l >= 20 and (a.l + b.l) % 10 == 0 and xp.zk(a, b) <= -2 then
-            verdict, why = "A", "can basina kill dustu"
-        elseif size(c, a) >= c.min and size(c, b) >= c.min then
-            local z = xp.z(c)
-            local cap = (c.cap or 3) * c.min
-            if z >= 2 then
-                verdict, why = "B", "belirgin daha iyi"
-            elseif z <= -1 then
-                verdict, why = "A", "daha kotu"
-            elseif size(c, a) >= cap and size(c, b) >= cap then
-                if z >= (c.fair and 0 or 1) then
-                    verdict, why = "B", "ornek doldu, daha iyi tarafta"
-                else
-                    verdict, why = "A", "ornek doldu, fark yok"
-                end
+        if a.l >= S.SAFETY_L and b.l >= S.SAFETY_L and zk <= S.SAFETY_Z then
+            verdict, why = "A", ("can basina kill belirgin dustu (z %+.2f, guvenlik siniri)"):format(zk)
+        else
+            local j = st.look or 1
+            local m = min(size(c, a), size(c, b))
+            if m < xp.checkpoint(c, j) then
+                return
             end
-            -- gate adaylari (atis sayisini azaltabilen / atisi etkileyebilen): kendi olcusu iyi olsa da can basina kill
-            -- z <= -1 ise kabul edilmez.
-            if verdict == "B" and c.gate and a.l >= 15 and b.l >= 15 and xp.zk(a, b) <= -1 then
-                verdict, why = "A", "olcusu iyi ama can basina kill dustu"
+            -- Birden fazla bakis noktasi birden gecildiyse sonuncusu karar verir.
+            while j < 3 and m >= xp.checkpoint(c, j + 1) do
+                j = j + 1
+            end
+            st.look = j
+            if z >= S.C[j] and (c.kind == "kpl" or zk >= 0) then
+                verdict, why = "B", ("%d. bakista belirgin daha iyi (z %+.2f >= %.2f)"):format(j, z, S.C[j])
+            elseif j == 3 then
+                verdict, why = "A", z >= S.C[j] and ("olcusu iyi ama can basina kill dusuk (z %+.2f)"):format(zk)
+                    or ("ornek doldu, fark yeterli degil (z %+.2f < %.2f)"):format(z, S.C[j])
+            elseif z < 0 then
+                verdict, why = "A", ("%d. bakista kotu tarafta (z %+.2f)"):format(j, z)
+            else
+                -- Karar yok: sonraki bakisa kadar devam (bakis durumu diske yazilsin).
+                st.look = j + 1
+                xp.verdict_dirty = true
+                print(("[%s] deney ara bakis: %s %d/3, karar yok, devam (z %+.2f, esik %.2f) | %s"):format(SCRIPT, c.id,
+                    j, z, S.C[j], xp.text(c)))
+                return
             end
         end
         if verdict ~= nil then
@@ -13671,17 +13836,18 @@ K.xp.init = function()
         for _, cand in ipairs(xp.LIST) do
             local st = xp.s[cand.id]
             if st ~= nil then
-                c[cand.id] = { st = st.st,
-                    a = { l = st.a.l, k = st.a.k, n = st.a.n, x = st.a.x, q = st.a.q },
-                    b = { l = st.b.l, k = st.b.k, n = st.b.n, x = st.b.x, q = st.b.q } }
+                c[cand.id] = { st = st.st, look = st.look,
+                    a = { l = st.a.l, k = st.a.k, kk = st.a.kk, n = st.a.n, x = st.a.x, q = st.a.q },
+                    b = { l = st.b.l, k = st.b.k, kk = st.b.kk, n = st.b.n, x = st.b.x, q = st.b.q } }
             end
         end
-        pcall(database.write, xp.key, { v = 1, life = xp.life, n = xp.count, c = c })
+        -- V1.0.109: kayit surumu 2 (kk ve look eklendi).
+        pcall(database.write, xp.key, { v = 2, life = xp.life, n = xp.count, c = c })
     end
 
     xp.load = function()
         local ok, d = pcall(database.read, xp.key)
-        if not ok or type(d) ~= "table" or d.v ~= 1 then
+        if not ok or type(d) ~= "table" or (d.v ~= 1 and d.v ~= 2) then
             return
         end
         if finite(d.life) and d.life >= 0 then
@@ -13700,17 +13866,34 @@ K.xp.init = function()
                 if r.st == "A" or r.st == "B" then
                     st.st = r.st
                 end
+                if finite(r.look) and r.look >= 1 and r.look <= 3 then
+                    st.look = floor(r.look)
+                end
                 for _, arm in ipairs({ "a", "b" }) do
                     local src = r[arm]
                     if type(src) == "table" then
                         -- x (toplam) puan olculerinde (peek, after) eksi olabilir. V1.0.107'ye kadar eksi toplam
                         -- okunmuyordu (0 kaliyordu): oyun yeniden acilinca eksideki kol notr gorunuyordu.
-                        for _, f in ipairs({ "l", "k", "n", "x", "q" }) do
+                        for _, f in ipairs({ "l", "k", "kk", "n", "x", "q" }) do
                             if finite(src[f]) and (src[f] >= 0 or f == "x") then
                                 st[arm][f] = src[f]
                             end
                         end
                     end
+                end
+                -- V1.0.109: eski kayit (surum 1). kk (can basina kill'in kareleri toplami) tutulmuyordu: 8 logdaki
+                -- varyans / ortalama orani (1.73, 350 can) ile tahmin edilir (kk = 1.73 k + k^2 / l); bundan sonraki
+                -- canlar gercek degeri ekler. "after" olcusunun birimi degisti (olay penceresi -> olayli can): eski
+                -- n / x / q atilir (V1.0.107-108 oyunda hic calismadi, kayipsiz).
+                if d.v == 1 and st.st == nil then
+                    for _, arm in ipairs({ "a", "b" }) do
+                        local s = st[arm]
+                        s.kk = s.l > 0 and (1.73 * s.k + s.k * s.k / s.l) or 0
+                        if cand.kind == "after" then
+                            s.n, s.x, s.q = 0, 0, 0
+                        end
+                    end
+                    xp.migrated = (xp.migrated or 0) + 1
                 end
             end
         end
@@ -13755,6 +13938,9 @@ K.xp.init = function()
             return
         end
         xp.lifec = nil
+        -- V1.0.109: olayli canin puani (bkz. xp.event) can sonunda yazilir; sayilmayan canin olaylari atilir.
+        local events = xp.ev
+        xp.ev = {}
         if L.afk or (not died and realtime() - L.at < 5) then
             return
         end
@@ -13772,9 +13958,16 @@ K.xp.init = function()
             local cur = xp.cur[lane]
             if cur ~= nil then
                 local r = xp.stat(cur.c.id)[cur.arm]
-                r.l, r.k = r.l + 1, r.k + L.kills
+                r.l, r.k, r.kk = r.l + 1, r.k + L.kills, (r.kk or 0) + L.kills * L.kills
                 if cur.c.kind == "airharm" then
                     r.n, r.x, r.q = r.n + 1, r.x + L.air, r.q + L.air * L.air
+                elseif cur.c.kind == "after" then
+                    -- Olayli can: ilk olaydan sonraki kill'ler, olduysen -1 (round sonunda hayattaysan olum yok).
+                    local p = events[cur.c.id]
+                    if p ~= nil then
+                        local y = p.kills - (died and 1 or 0)
+                        r.n, r.x, r.q = r.n + 1, r.x + y, r.q + y * y
+                    end
                 end
                 xp.judge(cur.c)
                 if xp.stat(cur.c.id).st == nil and xp.life % 10 == 0 and on(menu.hit_log) then
@@ -13880,6 +14073,7 @@ K.xp.init = function()
     -- tick cagrilir: bekleyen olay varken katilir, penceresi bitince yenisi acilir (iki kolda ayni tanim; A kolunda
     -- kosul hic bozulmadan surse de olay sayisi B koluyla ayni hizda artar). Pencere aday basina (c.window; yoksa
     -- EV_WINDOW).
+    -- V1.0.109: yukaridaki pencere puani karar icin kullanilmiyor (bkz. xp.event: olcu birimi olayli can).
     xp.EV_WINDOW = 3
     xp.ev = {}
     xp.measuring = function(what)
@@ -13894,14 +14088,15 @@ K.xp.init = function()
         end
         return false
     end
-    -- Olay kapanir: puan koluna yazilir.
-    local function ev_commit(p, died)
-        local score = (p.kill and 1 or 0) - (died and 1 or 0)
-        p.r.n, p.r.x, p.r.q = p.r.n + 1, p.r.x + score, p.r.q + score * score
-    end
-    -- Donus: yeni bir olay acildi mi (bekleyen olaya katilan cagri false doner: log satiri olay basina bir kez), ve
-    -- bekleyen olayin penceresinden kalan sure (sn; olcen aday yoksa nil). Kuru olcum (A kolu) kalan sure boyunca
-    -- kosullari yeniden hesaplamaz: yeni olay ancak pencere bitince acilabilir.
+    -- V1.0.109 (istatistik denetimi): olcu birimi olay penceresi degil, OLAYLI CAN. Pencere puani (3-5 sn icinde
+    -- kill +1 / olum -1) pencereden sonra gelen bedeli gormuyordu (B kolu yerini belli edip 6. saniyede oluyorsa),
+    -- A kolunda suren firsat her pencerede yeni olay acip ortalamayi seyreltiyordu ve B'nin kendi degistirdigi
+    -- olaylari sayiyordu; benzetimde biraz zararli adaylari %29-44 kabul ediyordu. Yeni puan: canin ilk olayindan
+    -- sonra aldigin kill sayisi, o canda olduysen -1 (ilk atis olayinin kendi hedefinin ilk 0.5 sn'deki olumu
+    -- atisin sonucudur, sayilmaz). Ilk olaya kadar iki kol ayni davranir ve kollar rastgele dagitilir: fark yansiz.
+    -- Donus: yeni bir olay acildi mi (log satiri olay basina bir kez) ve bu olayin penceresinden kalan sure (sn;
+    -- olcen aday yoksa nil). Pencere artik sadece log satiri ve A kolundaki kuru olcumun temposu icin: kuru olcum
+    -- kalan sure boyunca kosullari yeniden hesaplamaz.
     xp.event = function(what, target)
         if xp.lifec == nil or xp.idle() then
             return false, nil
@@ -13913,14 +14108,13 @@ K.xp.init = function()
             if cur ~= nil and cur.c.kind == "after" and cur.c.event == what then
                 local id = cur.c.id
                 local p = xp.ev[id]
-                if p ~= nil and (now < p.at or now - p.at > p.win) then
-                    ev_commit(p, false)
-                    p = nil
-                end
                 if p == nil then
-                    p = { at = now, r = xp.stat(id)[cur.arm], target = what == "shot" and target or nil,
-                        kill = false, win = cur.c.window or xp.EV_WINDOW }
+                    p = { first = now, at = now, kills = 0, target = what == "shot" and target or nil,
+                        win = cur.c.window or xp.EV_WINDOW }
                     xp.ev[id] = p
+                    created = true
+                elseif now < p.at or now - p.at > p.win then
+                    p.at = now
                     created = true
                 end
                 left = max(left or 0, p.win - (now - p.at))
@@ -13928,25 +14122,13 @@ K.xp.init = function()
         end
         return created, left
     end
-    -- Kill aldin: penceresi acik olaylara yazilir (atis olayinin kendi hedefi ilk 0.5 sn'de olduyse yazilmaz).
+    -- Kill aldin: o canda olayi olan her adaya yazilir (ilk atis olayinin kendi hedefi ilk 0.5 sn'de olduyse yazilmaz).
     xp.ev_kill = function(victim)
         local now = realtime()
         for _, p in pairs(xp.ev) do
-            local age = now - p.at
-            if age >= 0 and age <= p.win and not (p.target ~= nil and p.target == victim and age <= 0.5) then
-                p.kill = true
-            end
-        end
-    end
-    -- died: sen oldun (penceresi acik olaylara olum yazilir); degilse suresi dolanlar kapanir.
-    xp.ev_close = function(died)
-        local now = realtime()
-        for id, p in pairs(xp.ev) do
-            local age = now - p.at
-            local inside = age >= 0 and age <= p.win
-            if died or not inside then
-                ev_commit(p, died and inside)
-                xp.ev[id] = nil
+            local age = now - p.first
+            if age >= 0 and not (p.target ~= nil and p.target == victim and age <= 0.5) then
+                p.kills = p.kills + 1
             end
         end
     end
@@ -13988,9 +14170,6 @@ K.xp.init = function()
     end
 
     listen("setup_command", protect("deney tick", function()
-        if next(xp.ev) ~= nil then
-            xp.ev_close(false)
-        end
         if xp.lifec ~= nil then
             if afk.on then
                 xp.lifec.afk = true
@@ -14031,7 +14210,6 @@ K.xp.init = function()
             end
             xp.peek_score(-1)
             xp.pk = nil
-            xp.ev_close(true)
             xp.close(true)
         elseif attacker == lp and victim ~= nil and is_enemy(victim) and xp.lifec ~= nil and not xp.idle() then
             xp.lifec.kills = xp.lifec.kills + 1
@@ -14096,7 +14274,12 @@ K.xp.init = function()
         end
     end
     xp.apply()
-    print(("[%s] deney motoru: %s (%d can olculdu)"):format(SCRIPT, xp.summary(), xp.life))
+    if xp.migrated ~= nil then
+        print(("[%s] deney: kayit V1.0.109 kuralina tasindi (%d aday; kill varyansi tahminle baslar, olayli can olculeri sifirdan)"):format(
+            SCRIPT, xp.migrated))
+    end
+    print(("[%s] deney motoru: %s (%d can olculdu) | karar kurali: 3 bakis, esik z 2.90 / 2.05 / 1.68"):format(SCRIPT,
+        xp.summary(), xp.life))
 end
 K.xp.init()
 

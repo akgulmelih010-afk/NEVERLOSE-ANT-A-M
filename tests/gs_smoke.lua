@@ -178,7 +178,11 @@ function ui.set(ref, a, b, c, d)
 end
 function ui.set_visible(ref, v) ref.visible = v end
 function ui.set_callback(ref, fn) ref.callback = fn end
-function ui.is_menu_open() return W.menu_open == true end
+function ui.is_menu_open()
+    -- V1.0.109: try() hata sayaci testi (W.menu_err verilirse hata atar).
+    if W.menu_err ~= nil then error(W.menu_err) end
+    return W.menu_open == true
+end
 function ui.mouse_position() return 0, 0 end
 
 -------------------------------------------------------------------------------
@@ -483,7 +487,7 @@ setfenv(fn, env)
 W.refs_before = #refs_by_label
 local ok, run_err = pcall(fn)
 check(ok, "yuklendi: " .. tostring(run_err))
-check(printed("V1.0.108 (GameSense edition) yuklendi") ~= nil, "surum satiri V1.0.108")
+check(printed("V1.0.109 (GameSense edition) yuklendi") ~= nil, "surum satiri V1.0.109")
 do
     local px, py, ps = find_ref("  » Panel position X"), find_ref("  » Panel position Y"), find_ref("  » Panel size")
     check(px ~= nil and px.value == 500 and py.value == 620 and ps.value == 160,
@@ -2738,7 +2742,7 @@ errs = errors_since(before)
 check(#errs == 0, "kapanis hatasiz" .. (#errs > 0 and (": " .. errs[1]) or ""))
 check(righthand.value == 1, "kapanista cl_righthand senin degerine doner (" .. tostring(righthand.value) .. ")")
 check(files["nykle_log.txt"] ~= nil and files["nykle_log.txt"]:find("ESKI OTURUM", 1, true) == nil
-    and files["nykle_log.txt"]:find("V1.0.108 (GameSense edition) yuklendi", 1, true) ~= nil,
+    and files["nykle_log.txt"]:find("V1.0.109 (GameSense edition) yuklendi", 1, true) ~= nil,
     "V1.0.41: yeni surumde log dosyasi sifirdan (eski surumun oturumu atildi) [" .. tostring(files["nykle_log.txt"]):sub(1, 200) .. "]")
 check(aspect.value == 0 and sky.value == 1 and notify.value == 8, "V1.0.35: kapanista aspect ratio, r_3dsky ve con_notifytime senin degerine doner ("
     .. tostring(aspect.value) .. ", " .. tostring(sky.value) .. ", " .. tostring(notify.value) .. ")")
@@ -2785,6 +2789,9 @@ do
     W.dead, W.jump, W.z, W.vz, W.flags, W.speed, W.lag = nil, nil, 0, 0, 1, 0, 12
     W.sees[2], W.sees[3], W.head_dmg[2], W.body_dmg[2] = false, false, 0, 0
     afk_ref.value, auto_afk.value, airlc_ref.value, tp_ref.value = false, false, true, true
+    -- V1.0.109: onceki bolumdeki kapatmada birakilan cvar'lar (aspect / FPS boost / developer) ilk saniyede yeniden
+    -- yazilir ve kayitlari diske yazilir (cokmeye karsi); o yazim asagidaki deney sayimlarina karismasin, once gecsin.
+    tick(70)
     xp_ref.value = true
     local start, n, shot_id = #prints + 1, 0, 9000
     -- Temiz baslangic: kayitlar silinir, can sayaci sifirlanir (her bolum kendi adayini temiz olcer).
@@ -2899,12 +2906,13 @@ do
         fresh()
     end
 
-    -- 16 can: peek_static'in A canlarinda hep kafa (zarar 1), B canlarinda hep govde (0.6). Ilk 6 canda davranis da
-    -- olculur (kol o canin satirindan okunur).
+    -- 48 can: peek_static'in A canlarinda hep kafa (zarar 1), B canlarinda hep govde (0.6). Ilk 6 canda davranis da
+    -- olculur (kol o canin satirindan okunur). V1.0.109: zarar adayinin ilk bakisi kol basina 120 mermide (360 / 3):
+    -- canda 5 mermiyle iki kolda 24'er can = 48. can.
     local by_before = by_menu ~= nil and by_menu.value or nil
     local seq, pr, bullets_dt, line1 = {}, { peek_static = {}, sniper_hs = {} }, 0, nil
-    local fl_life = {}
-    for i = 1, 16 do
+    local fl_life, verdict_at = {}, nil
+    for i = 1, 48 do
         local fl_before = W.flushes
         local line, arms = life(function(arms)
             if i <= 6 then
@@ -2922,28 +2930,29 @@ do
         end)
         line1 = line1 or line
         fl_life[i] = W.flushes - fl_before
+        if verdict_at == nil and printed("deney SONUCU: peek_static", start) ~= nil then verdict_at = i end
         for id, arm in pairs(arms) do
             if id:sub(1, 1) ~= "@" then seq[id] = (seq[id] or "") .. arm end
         end
     end
-    -- V1.0.106: karar ciktigi can (16, 5'in kati degil) hemen diske yazilir; 4. can yazilmaz, 5. can yazilir.
-    check(fl_life[16] == 1 and fl_life[4] == 0 and fl_life[5] == 1,
-        "V1.0.106: karar ciktiginda ve 5 canda bir veritabani diske yazilir (can 4 / 5 / 16: " .. tostring(fl_life[4]) .. " / "
-        .. tostring(fl_life[5]) .. " / " .. tostring(fl_life[16]) .. ")")
+    -- V1.0.106: karar ciktigi can (48, 5'in kati degil) hemen diske yazilir; 4. can yazilmaz, 5. can yazilir.
+    check(fl_life[48] == 1 and fl_life[4] == 0 and fl_life[5] == 1 and fl_life[47] == 0,
+        "V1.0.106: karar ciktiginda ve 5 canda bir veritabani diske yazilir (can 4 / 5 / 47 / 48: " .. tostring(fl_life[4]) .. " / "
+        .. tostring(fl_life[5]) .. " / " .. tostring(fl_life[47]) .. " / " .. tostring(fl_life[48]) .. ")")
     check(line1:find("yer peek_static %u | exploit sniper_hs %u | def force_off %u | hareket cap_off2 %u | koruma fs_auto_off %u | hava air_def2 %u | atis hc70 %u | atis2 lowhp_off %u | peek peek_real %u") ~= nil,
         "V1.0.92: 9 kulvar ayni anda, her birinde ilk aday (" .. line1 .. ")")
-    -- Denge: her aday 16 canda 8 A + 8 B ve her iki canlik blokta birer kez.
+    -- Denge: her aday 48 canda 24 A + 24 B ve her iki canlik blokta birer kez.
     local balanced, blocks, distinct, count = true, true, {}, 0
     for id, text in pairs(seq) do
         local _, b_count = text:gsub("B", "")
-        if #text ~= 16 or b_count ~= 8 then balanced = false end
+        if #text ~= 48 or b_count ~= 24 then balanced = false end
         for k = 1, #text - 1, 2 do
             local pair = text:sub(k, k + 1)
             if pair ~= "AB" and pair ~= "BA" then blocks = false end
         end
         if distinct[text] == nil then distinct[text] = true; count = count + 1 end
     end
-    check(balanced and blocks, "V1.0.90: kollar dengeli (16 canda 8 A + 8 B, her iki canda birer kez): peek_static "
+    check(balanced and blocks, "V1.0.90: kollar dengeli (48 canda 24 A + 24 B, her iki canda birer kez): peek_static "
         .. tostring(seq.peek_static) .. ", sniper_hs " .. tostring(seq.sniper_hs))
     check(count >= 5, "V1.0.90: kulvarlarin kol dizileri birbirinden farkli (" .. count .. " farkli dizi / 9 kulvar)")
     local pn, sh = pr.peek_static, pr.sniper_hs
@@ -2956,25 +2965,29 @@ do
         "V1.0.86: sniper_hs B kolunda scout'ta DT kapali, Hide shots acik (A DT " .. tostring(sh.A and sh.A[2]) .. " HS "
         .. tostring(sh.A and sh.A[3]) .. ", B DT " .. tostring(sh.B and sh.B[2]) .. " HS " .. tostring(sh.B and sh.B[3]) .. ")")
     local verdict = printed("deney SONUCU: peek_static", start)
-    check(verdict ~= nil and verdict:find("KABUL, kalici", 1, true) ~= nil and verdict:find("40 mermi zarar 1.00", 1, true) ~= nil
-        and verdict:find("40 mermi zarar 0.60", 1, true) ~= nil, "V1.0.81: yer adayi 40 + 40 mermide kabul; V1.0.88: govde isabeti hasar / 100 (60 hasar = 0.60) (" .. tostring(verdict) .. ")")
+    check(verdict ~= nil and verdict:find("KABUL, kalici (1. bakista belirgin daha iyi", 1, true) ~= nil
+        and verdict:find("A 24 can 120 mermi zarar 1.00", 1, true) ~= nil
+        and verdict:find("B 24 can 120 mermi zarar 0.60", 1, true) ~= nil and verdict:find("bakis 1/3: kol basina 120 mermi", 1, true) ~= nil,
+        "V1.0.109: yer adayi ilk bakista (kol basina 120 mermi) kabul; V1.0.88: govde isabeti hasar / 100 (60 hasar = 0.60) (" .. tostring(verdict) .. ")")
+    check(verdict_at == 48, "V1.0.109: karar ilk bakis noktasindan (48. can) once cikmaz (" .. tostring(verdict_at) .. ". can)")
     local saved_xp = db.nykle_win_gs_xp
-    check(type(saved_xp) == "table" and saved_xp.v == 1 and saved_xp.life == 16 and saved_xp.c.peek_static.st == "B"
-        and saved_xp.c.peek_static.a.n == 40 and saved_xp.c.peek_static.b.l == 8, "V1.0.81: sonuc database'e yazildi")
+    check(type(saved_xp) == "table" and saved_xp.v == 2 and saved_xp.life == 48 and saved_xp.c.peek_static.st == "B"
+        and saved_xp.c.peek_static.a.n == 120 and saved_xp.c.peek_static.b.l == 24 and saved_xp.c.peek_static.look == 1,
+        "V1.0.81: sonuc database'e yazildi (V1.0.109: kayit surumu 2, bakis no)")
     -- Ayni mermiler butun "harm" kulvarlarina yazilir; sniper_hs can basina kill ile olculur (mermi saymaz).
-    check(saved_xp.c.sniper_hs.a.n == 0 and saved_xp.c.sniper_hs.b.n == 0 and saved_xp.c.sniper_hs.a.l == 8
-        and saved_xp.c.sniper_hs.b.l == 8 and saved_xp.c.sniper_hs.st == nil and printed("deney SONUCU: sniper_hs", start) == nil,
-        "V1.0.89: sniper_hs can basina kill ile olculur: mermi saymaz, can sayar, 8 + 8 canda karar vermez")
+    check(saved_xp.c.sniper_hs.a.n == 0 and saved_xp.c.sniper_hs.b.n == 0 and saved_xp.c.sniper_hs.a.l == 24
+        and saved_xp.c.sniper_hs.b.l == 24 and saved_xp.c.sniper_hs.st == nil and printed("deney SONUCU: sniper_hs", start) == nil,
+        "V1.0.89: sniper_hs can basina kill ile olculur: mermi saymaz, can sayar, 24 + 24 canda karar vermez")
     local cap, fo, c2 = saved_xp.c.fs_auto_off, saved_xp.c.force_off, saved_xp.c.cap_off2
-    check(cap ~= nil and cap.a.n + cap.b.n == 80 and cap.a.l == 8 and cap.b.l == 8,
+    check(cap ~= nil and cap.a.n + cap.b.n == 240 and cap.a.l == 24 and cap.b.l == 24,
         "V1.0.90: ayni mermiler oteki zarar kulvarina da yazilir (fs_auto_off " .. tostring(cap and (cap.a.n + cap.b.n)) .. " mermi)")
-    check(c2 ~= nil and c2.a.n + c2.b.n == 0 and c2.a.l == 8 and c2.b.l == 8,
+    check(c2 ~= nil and c2.a.n + c2.b.n == 0 and c2.a.l == 24 and c2.b.l == 24,
         "V1.0.92: cap_off2 can basina kill ile olculur (mermi saymaz, can sayar)")
-    check(fo ~= nil and bullets_dt > 0 and bullets_dt < 80 and fo.a.n + fo.b.n == bullets_dt,
+    check(fo ~= nil and bullets_dt > 0 and bullets_dt < 240 and fo.a.n + fo.b.n == bullets_dt,
         "V1.0.90: when = dt adayi sadece DT'li canlarin mermisini sayar (force_off " .. tostring(fo and (fo.a.n + fo.b.n))
         .. ", DT'li canlarda yenen " .. bullets_dt .. ")")
     check(printed("ayar onerilen degerine donduruldu", start) == nil, "V1.0.81: ezilen salter 'onerilen ayar' duzeltmesini tetiklemez")
-    local life_end = printed("deney can sonu: can 16 |", start)
+    local life_end = printed("deney can sonu: can 48 |", start)
     check(life_end ~= nil and life_end:find("| kill 0 | oldun | kare ort ", 1, true) ~= nil and life_end:find("50 ms ustu 0", 1, true) ~= nil,
         "V1.0.91: her sayilan canin sonunda ozet satiri (sure, kill, kare suresi): " .. tostring(life_end))
 
@@ -2987,8 +3000,8 @@ do
         and l17:find("hareket cap_off2", 1, true) ~= nil,
         "V1.0.95: kabulden sonra kulvar siradaki adaya gecer (" .. l17 .. ")")
     saved_xp = db.nykle_win_gs_xp
-    check(saved_xp.c.fs_auto_off.a.l + saved_xp.c.fs_auto_off.b.l == 16
-        and saved_xp.c.fs_auto_off.a.n + saved_xp.c.fs_auto_off.b.n == 80,
+    check(saved_xp.c.fs_auto_off.a.l + saved_xp.c.fs_auto_off.b.l == 48
+        and saved_xp.c.fs_auto_off.a.n + saved_xp.c.fs_auto_off.b.n == 240 and saved_xp.n == 48,
         "V1.0.81: AFK cani ve mermileri sayilmadi (fs_auto_off " .. tostring(saved_xp.c.fs_auto_off.a.l + saved_xp.c.fs_auto_off.b.l)
         .. " can, " .. tostring(saved_xp.c.fs_auto_off.a.n + saved_xp.c.fs_auto_off.b.n) .. " mermi)")
 
@@ -3009,9 +3022,10 @@ do
         "V1.0.81: sayilmayan candan sonra kol tekrarlanir (" .. first .. " / " .. second .. ")")
     fire("player_death", { userid = 1, attacker = 2, weapon = "ssg08" })
 
-    -- Hava (temiz baslangic): B canlarinda havada kafa yenir -> aday reddedilir, sirada air_first2.
+    -- Hava (temiz baslangic): B canlarinda havada kafa yenir -> aday reddedilir, sirada air_first2. V1.0.109: hava
+    -- adayinin ilk bakisi kol basina 100 canda (300 / 3); B kotu tarafta oldugu icin orada biter.
     fresh()
-    for _ = 1, 80 do
+    for _ = 1, 220 do
         if printed("deney SONUCU: air_def2", start) ~= nil then break end
         life(function(arms)
             if arms.air_def2 == "B" then
@@ -3024,25 +3038,26 @@ do
         end)
     end
     verdict = printed("deney SONUCU: air_def2", start)
-    check(verdict ~= nil and verdict:find("RED, eski ayar kalir", 1, true) ~= nil and verdict:find("25 can hava zarari 1.00/can", 1, true) ~= nil,
-        "V1.0.81: hava adayi 25 + 25 canda reddedildi (" .. tostring(verdict) .. ")")
+    check(verdict ~= nil and verdict:find("RED, eski ayar kalir (1. bakista kotu tarafta", 1, true) ~= nil
+        and verdict:find("B 100 can hava zarari 1.00/can", 1, true) ~= nil and verdict:find("A 100 can hava zarari 0.00/can", 1, true) ~= nil,
+        "V1.0.109: hava adayi ilk bakista (100 + 100 can) reddedildi (" .. tostring(verdict) .. ")")
     -- Retten sonra kulvarin siradaki adayi olculur; menudeki hava salterleri degismez.
     local next_air = life()
     check(next_air:find("hava air_first2", 1, true) ~= nil, "V1.0.81: retten sonra siradaki aday (" .. next_air .. ")")
     check(tp_ref.value == true and airlc_ref.value == true, "V1.0.81: hava salteri menude degismedi")
 
     -- V1.0.89: can basina kill ile olculen aday (sniper_hs; temiz baslangic). B canlarinda 2 kill, A canlarinda yok:
-    -- iki kolda 40 cana ulasinca kabul edilir; karar satiri "can ... kill" bicimindedir (mermi / zarar degil).
+    -- V1.0.109: ilk bakis kol basina 100 canda (300 / 3), orada kabul edilir; karar satiri "can ... kill" bicimindedir.
     do
         fresh()
-        for _ = 1, 100 do
+        for _ = 1, 220 do
             if printed("deney SONUCU: sniper_hs", start) ~= nil then break end
             life(function(arms) if arms.sniper_hs == "B" then shoot(true); shoot(true) end end)
         end
         local sx = db.nykle_win_gs_xp.c.sniper_hs
         local sl = printed("deney SONUCU: sniper_hs", start)
         check(sx ~= nil and sx.st == "B" and sl ~= nil and sl:find("KABUL, kalici", 1, true) ~= nil
-            and sl:match("A 40 can 0 kill | B 40 can 80 kill") ~= nil,
+            and sl:match("A 100 can 0 kill | B 100 can 200 kill") ~= nil and sl:find("1. bakista belirgin daha iyi", 1, true) ~= nil,
             "V1.0.89: sniper_hs can basina kill ile kabul edilir (" .. tostring(sx and sx.st) .. ", A " .. tostring(sx and sx.a.l)
             .. " can " .. tostring(sx and sx.a.k) .. " kill, B " .. tostring(sx and sx.b.l) .. " can " .. tostring(sx and sx.b.k)
             .. " kill; " .. tostring(sl and sl:sub(1, 120)) .. ")")
@@ -3067,7 +3082,7 @@ do
 
     -- V1.0.90: AI peek olcusu (peek_real; temiz baslangic). Yan adimda oldurucu aci var (W.dmg_fn), Peek Assist basili:
     -- her canda bir AI peek baslar. A canlarinda peek'ten hemen sonra olursun (-1), B canlarinda oldurur ve 3 sn'den
-    -- sonra olursun (+1): 20 + 20 peek'te aday kabul edilir.
+    -- sonra olursun (+1): V1.0.109: ilk bakis kol basina 40 peek'te (120 / 3), orada kabul edilir.
     do
         -- Isinma (sayilmayan bir canda): tickbase kaymasi 0 iken 140 tick (lua 128 tick'te sarji "dolu" kabul eder);
         -- sonra canlarda DT sarji oyundaki gibi tickbase'i kaydirir.
@@ -3082,7 +3097,7 @@ do
             return (math.abs(y1) >= 15 and head) and 120 or 0
         end
         local started, fake_start, held, late = 0, nil, nil, nil
-        for i = 1, 80 do
+        for i = 1, 90 do
             if printed("deney SONUCU: peek_real", start) ~= nil then break end
             life(function(arms)
                 -- Tus birakilip yeniden basilir (onceki peek ve "2 bos peek" kilidi sifirlanir).
@@ -3128,9 +3143,9 @@ do
         W.sim_shift[2] = 0
         local pv = printed("deney SONUCU: peek_real", start)
         local px = db.nykle_win_gs_xp.c.peek_real
-        check(started >= 40 and pv ~= nil and pv:find("KABUL, kalici", 1, true) ~= nil and pv:find("20 peek puan -1.00", 1, true) ~= nil
-            and pv:find("20 peek puan +1.00", 1, true) ~= nil and px ~= nil and px.st == "B",
-            "V1.0.90: AI peek adayi peek basina puanla olculur, 20 + 20 peek'te kabul (" .. started .. " peek; " .. tostring(pv) .. ")")
+        check(started >= 80 and pv ~= nil and pv:find("KABUL, kalici", 1, true) ~= nil and pv:find("40 peek puan -1.00", 1, true) ~= nil
+            and pv:find("40 peek puan +1.00", 1, true) ~= nil and px ~= nil and px.st == "B",
+            "V1.0.90: AI peek adayi peek basina puanla olculur, V1.0.109: 40 + 40 peek'te kabul (" .. started .. " peek; " .. tostring(pv) .. ")")
         check(fake_start ~= nil and fake_start:find("| kayit sahte", 1, true) ~= nil,
             "V1.0.90: A kolunda sahte kayitta da peek baslar, satira kayit durumu yazilir (" .. tostring(fake_start) .. ")")
         check(held == true and late == true, "V1.0.90: B kolunda (peek_real) sahte kayitta peek baslamaz, gercek kayitta baslar ("
@@ -3186,10 +3201,11 @@ do
         check(roll_gs.value == 0, "V1.0.93: Home'dan kapatinca Roll geri 0 (" .. tostring(roll_gs.value) .. ")")
     end
 
-    -- Atis (temiz baslangic): A canlarinda 6 iska, B canlarinda 6 kill; 30 + 30 atista aday kabul edilir.
+    -- Atis (temiz baslangic): A canlarinda 6 iska, B canlarinda 6 kill. V1.0.109: ilk bakis kol basina 140 atista
+    -- (420 / 3): canda 6 atisla iki kolda 24'er can (144 atis), orada kabul edilir.
     fresh()
     local hc_a, hc_b = nil, nil
-    for _ = 1, 30 do
+    for _ = 1, 60 do
         if printed("deney SONUCU: hc70", start) ~= nil then break end
         life(function(arms)
             tick(2)
@@ -3200,8 +3216,9 @@ do
     check(hc_a == 55 and hc_b == 70, "V1.0.81: hc70 A kolunda Minimum hit chance senin degerin (55), B kolunda 70 ("
         .. tostring(hc_a) .. " / " .. tostring(hc_b) .. ")")
     verdict = printed("deney SONUCU: hc70", start)
-    check(verdict ~= nil and verdict:find("KABUL, kalici", 1, true) ~= nil and verdict:match("A %d+ can %d+ atis 0 kill") ~= nil
-        and verdict:find("30 atis 30 kill", 1, true) ~= nil, "V1.0.81: atis adayi iki kolda 30+ atista kabul (" .. tostring(verdict) .. ")")
+    check(verdict ~= nil and verdict:find("KABUL, kalici", 1, true) ~= nil and verdict:find("A 24 can 144 atis 0 kill", 1, true) ~= nil
+        and verdict:find("B 24 can 144 atis 144 kill", 1, true) ~= nil,
+        "V1.0.109: atis adayi ilk bakista (kol basina 140+ atis) kabul (" .. tostring(verdict) .. ")")
     -- Kabul edilen taban siradaki adayin A kolunda da gecerli (kalici).
     local kept = nil
     for _ = 1, 4 do
@@ -4561,9 +4578,11 @@ do
         return { n = r.n, x = r.x, q = r.q }
     end
 
-    -- hit_cover: A canlarinda vurulduktan 0.3 sn sonra olunur (-1), B canlarinda 3.3 sn sonra (pencere disi: 0).
+    -- hit_cover: A canlarinda vurulduktan 0.3 sn sonra olunur (puan -1), B canlarinda vurulduktan sonra bir kill alinir,
+    -- sonra olunur (puan 0). V1.0.109: birim olayli can (puan = ilk olaydan sonraki kill'ler, olduysen -1); ilk bakis
+    -- kol basina 40 olayli canda (120 / 3).
     local a_dry, a_still, b_real, b_moved, first = true, true, true, true, nil
-    for _ = 1, 80 do
+    for _ = 1, 100 do
         if printed("deney SONUCU: hit_cover", start) ~= nil then break end
         local line = spawn()
         first = first or line
@@ -4579,20 +4598,23 @@ do
             b_real = b_real and printed("dbg geri cekilme: 60 birim geri, ayakta, guvenli nokta", at) ~= nil
             b_moved = b_moved and last_cmd.sidemove < -400
         end
-        tick(arm == "A" and 20 or 210)
+        tick(20)
+        if arm == "B" then kill() end
+        tick(4)
         die()
     end
     check(first ~= nil and first:find("siper hit_cover %u") ~= nil, "V1.0.107: siper kulvari can satirinda (" .. tostring(first) .. ")")
     check(a_dry and a_still, "V1.0.107: A kolunda plan kurulur ve 'olcum' satiri yazilir ama hareket edilmez (" .. tostring(a_dry) .. ", " .. tostring(a_still) .. ")")
     check(b_real and b_moved, "V1.0.107: B kolunda geri cekilme uygulanir (" .. tostring(b_real) .. ", " .. tostring(b_moved) .. ")")
     local verdict = printed("deney SONUCU: hit_cover", start)
-    check(verdict ~= nil and verdict:find("KABUL, kalici (belirgin daha iyi)", 1, true) ~= nil
-        and verdict:find("A 25 can 25 olay puan -1.00 (25 kayip, 0 kazanc) | B 25 can 25 olay puan +0.00 (0 kayip, 0 kazanc)", 1, true) ~= nil
-        and n == 50,
-        "V1.0.107: 'after' olcusu: 25 + 25 olayda puan -1.00 -> 0.00 ise kabul (can " .. n .. "): " .. tostring(verdict))
+    check(verdict ~= nil and verdict:find("KABUL, kalici (1. bakista belirgin daha iyi", 1, true) ~= nil
+        and verdict:find("A 40 can 0 kill, 40 olayli can, olaydan sonra puan -1.00 | B 40 can 40 kill, 40 olayli can, olaydan sonra puan +0.00", 1, true) ~= nil
+        and n == 80,
+        "V1.0.109: 'after' olcusu olayli can basina: 40 + 40 olayli canda puan -1.00 -> 0.00 ise ilk bakista kabul (can " .. n .. "): " .. tostring(verdict))
     local status = printed("deney durumu: siper hit_cover |", start)
-    check(status ~= nil and status:find(" olay puan ", 1, true) ~= nil and status:find(" kayip, ", 1, true) ~= nil,
-        "V1.0.107: ara durum satiri olay sayisini, puani, kayip / kazanci yazar (" .. tostring(status) .. ")")
+    check(status ~= nil and status:find(" olayli can, olaydan sonra puan ", 1, true) ~= nil
+        and status:find("bakis 1/3: kol basina 40 olayli can", 1, true) ~= nil,
+        "V1.0.109: ara durum satiri olayli can sayisini, puani ve siradaki bakisi yazar (" .. tostring(status) .. ")")
     -- Kabulden sonra kalici: kulvar can satirindan duser, geri cekilme her canda uygulanir (deney kapaliyken de).
     local l_kept = spawn()
     out()
@@ -4616,7 +4638,8 @@ do
     check(l_kept:find("hit_cover", 1, true) == nil and kept_on and kept_off,
         "V1.0.107: kabul edilen hit_cover kalici (deney motoru kapaliyken de uygulanir): " .. tostring(kept_on) .. ", " .. tostring(kept_off))
 
-    -- Puanlama (hit_cover, hangi kolda olursa olsun ayni): her senaryo bir canda, o canin koluna ne yazdigi okunur.
+    -- Puanlama (hit_cover, hangi kolda olursa olsun ayni): her senaryo bir canda, o canin koluna ne yazdigi okunur
+    -- (olayli can, puan toplami, kare toplami). V1.0.109: canin ilk olayindan sonraki her kill +1, o canda olum -1.
     fresh()
     local function life_hit(scenario)
         local line = spawn()
@@ -4627,50 +4650,73 @@ do
         die()
         return delta("hit_cover", arm, before)
     end
-    -- 3 sn icindeki ikinci vurulma ayni olaydir; pencere bitince yeni vurulma yeni olaydir (olum sadece ona yazilir).
+    -- Bir canda kac vurulma olursa olsun tek olayli can; pencereden sonraki olum de -1 (eski pencere puani bunu
+    -- gormuyordu).
     local merged = life_hit(function()
         hurt()
-        tick(30)   -- 0.47 sn: ayni olay
+        tick(30)
         hurt()
-        tick(200)  -- ilk olaydan 3.6 sn sonra: 0 puanla kapandi
+        tick(200)
         hurt()
-        tick(10)   -- yeni olaydan 0.16 sn sonra olum: -1
+        tick(10)
     end)
-    check(merged == "2 -1 1",
-        "V1.0.107: 3 sn icindeki ikinci vurulma ayni olay, sonraki yeni olay; olum sadece penceresindeki olaya yazilir (olay, puan, kare: "
-        .. tostring(merged) .. ")")
-    -- Vuruldun, 1 sn sonra kill aldin, pencere boyunca olmedin: +1.
+    check(merged == "1 -1 1",
+        "V1.0.109: bir canda uc vurulma tek olayli can, olum -1 (olayli can, puan, kare: " .. tostring(merged) .. ")")
+    -- Vuruldun, 1 sn sonra kill aldin, sonra oldun: 1 - 1 = 0.
     local won = life_hit(function()
         hurt()
         tick(64)
         kill()
         tick(200)
     end)
-    -- Vuruldun, kill aldin, sonra 3 sn icinde oldun: takas, 0 puan.
-    local trade = life_hit(function()
+    -- Vuruldun, iki kill aldin, sonra oldun: 2 - 1 = +1.
+    local two = life_hit(function()
         hurt()
-        tick(40)
+        tick(20)
         kill()
-        tick(40)
-    end)
-    -- Vuruldun, 3 sn icinde ne kill ne olum: 0 puan. Pencereden sonraki kill sayilmaz.
-    local quiet = life_hit(function()
-        hurt()
-        tick(200)
+        tick(20)
         kill()
         tick(10)
     end)
-    check(won == "1 1 1" and trade == "1 0 0" and quiet == "1 0 0",
-        "V1.0.107: puan = penceredeki kill (+1) - olum (-1): kill " .. tostring(won) .. ", takas " .. tostring(trade)
-        .. ", sessiz " .. tostring(quiet))
+    -- Olaydan ONCE alinan kill sayilmaz: 0 - 1 = -1.
+    local before_ev = life_hit(function()
+        kill()
+        tick(10)
+        hurt()
+        tick(10)
+    end)
+    -- Olaysiz can: can sayilir, olayli can sayilmaz.
+    local none = life_hit(function() tick(10) end)
+    check(won == "1 0 0" and two == "1 1 1" and before_ev == "1 -1 1" and none == "0 0 0",
+        "V1.0.109: puan = olaydan sonraki kill'ler - olum: kill+olum " .. tostring(won) .. ", iki kill+olum " .. tostring(two)
+        .. ", olaydan once kill " .. tostring(before_ev) .. ", olaysiz can " .. tostring(none))
+    -- Round sonunda hayattasin (round sunucusu: yeni dogus can kapatir, olum yok): olaydan sonraki kill +1.
+    local s_line = spawn()
+    local s_arm = s_line:match("siper hit_cover (%u)")
+    local s_before = snap("hit_cover", s_arm)
+    out()
+    hurt()
+    tick(10)
+    kill()
+    tick(330)
+    spawn()
+    local survived = delta("hit_cover", s_arm, s_before)
+    die()
+    check(survived == "1 1 1", "V1.0.109: round sonunda hayattaysan olum yok, olaydan sonraki kill +1 (" .. tostring(survived) .. ")")
 
-    -- retreat4 ("hareket" kulvarinda cap_off2'den sonra): cap_off2 160 bos canda "fark yok" ile kapanir.
+    -- retreat4 ("hareket" kulvarinda cap_off2'den sonra): cap_off2 bos canlarda "fark yok" ile kapanir. V1.0.109: ilk
+    -- iki bakista (kol basina 100 / 200 can) z = 0 karar degil, son bakista (300 + 300 can) "ornek doldu" -> A.
     fresh()
-    for _ = 1, 170 do
+    for _ = 1, 620 do
         if printed("deney SONUCU: cap_off2", start) ~= nil then break end
         spawn()
         die()
     end
+    local cap_v = printed("deney SONUCU: cap_off2", start)
+    check(cap_v ~= nil and cap_v:find("RED, eski ayar kalir (ornek doldu, fark yeterli degil", 1, true) ~= nil and n == 600
+        and printed("deney ara bakis: cap_off2 1/3, karar yok", start) ~= nil and printed("deney ara bakis: cap_off2 2/3, karar yok", start) ~= nil,
+        "V1.0.109: kill farki olmayan aday iki ara bakistan (kol basina 100 / 200 can) sonra son bakista (300 + 300) reddedilir (can "
+        .. n .. ": " .. tostring(cap_v) .. ")")
     local function shoot(lethal)
         shot_id = shot_id + 1
         W.next_attack = now() + 1.25
@@ -4710,8 +4756,8 @@ do
     check(lane_line ~= nil and lane_line:find("hareket retreat4 %u") ~= nil and dry_ok and real_ok,
         "V1.0.107: retreat4 atis olayini olcer: A kolunda kuru plan, B kolunda gercek geri cekilme (" .. tostring(lane_line) .. " | "
         .. tostring(dry_ok) .. ", " .. tostring(real_ok) .. ")")
-    check(d_a == "1 -1 1" and d_b == "1 0 0",
-        "V1.0.107: iska atisin olayi: 3 sn icinde olum -1, pencereden sonra olum 0 (A " .. tostring(d_a) .. ", B " .. tostring(d_b) .. ")")
+    check(d_a == "1 -1 1" and d_b == "1 -1 1",
+        "V1.0.109: iska atisin olayi: 0.3 sn sonraki olum de 3.3 sn sonraki olum de -1 (pencere yok) (A " .. tostring(d_a) .. ", B " .. tostring(d_b) .. ")")
     local function life_shot(scenario)
         local line = spawn()
         local arm = line:match("hareket retreat4 (%u)")
@@ -4722,13 +4768,6 @@ do
         return delta("retreat4", arm, before)
     end
     -- Oldurucu atis: hedefin 0.5 sn icindeki olumu atisin kendi sonucu, puan degil; olay yine de acik (ardindan olursen -1).
-    local lethal_live = life_shot(function()
-        shoot(true)
-        tick(2)
-        fire("aim_hit", { id = shot_id, target = 2, hitgroup = 1, damage = 120 })
-        kill()
-        tick(210)
-    end)
     local lethal_die = life_shot(function()
         shoot(true)
         tick(2)
@@ -4736,16 +4775,37 @@ do
         kill()
         tick(40)
     end)
-    -- Iska, 1.3 sn sonra ikinci atisla kill (0.5 sn'den sonra): +1.
+    -- Ayni atis, round sonunda hayattasin: 0 (hedefin kendi olumu sayilsaydi +1 olurdu).
+    local l_line = spawn()
+    local l_arm = l_line:match("hareket retreat4 (%u)")
+    local l_before = snap("retreat4", l_arm)
+    out()
+    shoot(true)
+    tick(2)
+    fire("aim_hit", { id = shot_id, target = 2, hitgroup = 1, damage = 120 })
+    kill()
+    tick(330)
+    spawn()
+    local lethal_live = delta("retreat4", l_arm, l_before)
+    die()
+    -- Iska, 1.3 sn sonra ikinci atisla kill (0.5 sn'den sonra): +1, sonra olum -1.
     local second = life_shot(function()
         shoot(false)
         tick(84)
         kill()
         tick(200)
     end)
-    check(lethal_live == "1 0 0" and lethal_die == "1 -1 1" and second == "1 1 1",
-        "V1.0.107: atis olayi: hedefin ilk 0.5 sn'deki olumu puan degil (" .. tostring(lethal_live) .. "), ardindan olum -1 ("
-        .. tostring(lethal_die) .. "), ikinci atisin kill'i +1 (" .. tostring(second) .. ")")
+    -- Iska, 0.1 sn icinde hedef olmayan baska bir rakip olur: sayilir (+1), sonra olum -1.
+    local other = life_shot(function()
+        shoot(false)
+        tick(5)
+        fire("player_death", { userid = 3, attacker = 1, headshot = true, weapon = "ssg08" })
+        tick(10)
+    end)
+    check(lethal_die == "1 -1 1" and lethal_live == "1 0 0" and second == "1 0 0" and other == "1 0 0",
+        "V1.0.109: atis olayi: hedefin ilk 0.5 sn'deki olumu puan degil (olum " .. tostring(lethal_die) .. ", hayatta "
+        .. tostring(lethal_live) .. "), sonraki kill +1 (" .. tostring(second) .. "), baska rakibin olumu hemen sayilir ("
+        .. tostring(other) .. ")")
 
     -- Yeniden yukleme (oyun kapandi, acildi): kayitli sayimlar (eksi puan toplami dahil), kabul edilen aday ve can
     -- sayisi geri gelir. V1.0.107'ye kadar eksi toplam okunmuyordu (0 kaliyordu).
@@ -4806,32 +4866,22 @@ do
     -- V1.0.108: cover_body ("hareket" kulvari: retreat4 kabul edildikten sonra) ve peek_self ("peek" kulvari) deneyleri.
     -- Olay tanimi iki kolda ayni; A kolunda davranis degismez ("olcum" satiri), B kolunda uygulanir.
     ---------------------------------------------------------------------------
-    check(line2 ~= nil and line2:find("hareket: cover_body", 1, true) ~= nil and line2:find("peek: peek_self", 1, true) ~= nil,
-        "V1.0.108: retreat4 kabul edilmisse hareket kulvari cover_body'yi, peek kulvari peek_self'i olcer (" .. tostring(line2) .. ")")
     local md = find_ref("Minimum damage")
-    -- Bir can: 5 sn bekle (satirlarin hiz siniri), aciga cik, rakibin govdesi 80 alsin, 0.25 sn sonra senaryo.
-    local function life_body(scenario)
-        local line = spawn()
-        local arm = line:match("hareket cover_body (%u)")
-        if arm == nil then
-            die()
-            return nil
-        end
-        tick(330)
-        local before = snap("cover_body", arm)
-        out()
-        W.body_dmg[2] = 80
-        local at = #prints + 1
-        tick(16)
-        local res = { arm = arm, md = md.value,
-            dry = printed("dbg siperli govde olcum (A kolu, Min. damage degismedi): dusman2 govde 80, kafa 0 / can 100 | siper: 60 birim geri, ayakta, guvenli nokta", at) ~= nil,
-            live = printed("dusman2: siper var, aimbot kafaya sikmadi", at) ~= nil }
-        scenario(res)
-        W.body_dmg[2] = 0
-        die()
-        res.delta = delta("cover_body", arm, before)
-        return res
-    end
+    -- V1.0.109: cover_body deney listesinden cikti (kosullari canlarin ~%4'unde: karar ~3000 can). retreat4 kabul
+    -- edilmisken de "hareket" kulvari biter; kosullar saglaninca Min. damage degismez, satir yazilmaz (secenek kapali).
+    local nb_line = spawn()
+    tick(330)
+    out()
+    W.body_dmg[2] = 80
+    local nb_at = #prints + 1
+    tick(24)
+    local nb_md, nb_text = md.value, printed("siperli govde", nb_at)
+    W.body_dmg[2] = 0
+    die()
+    check(line2 ~= nil and line2:find("hareket: bitti", 1, true) ~= nil and line2:find("peek: peek_self", 1, true) ~= nil
+        and line2:find("cover_body", 1, true) == nil and nb_line:find("cover_body", 1, true) == nil and nb_md ~= 70 and nb_text == nil,
+        "V1.0.109: cover_body deney listesinde yok: retreat4 kabul edilmisken hareket kulvari biter, Min. damage degismez ("
+        .. tostring(line2) .. " | MD " .. tostring(nb_md) .. ")")
     -- Ayni senaryo iki kol da gorulene kadar (en fazla 8 can) oynanir.
     local function both(life, scenario)
         local got = {}
@@ -4842,36 +4892,6 @@ do
         end
         return got.A or {}, got.B or {}
     end
-    -- Olaydan ~0.15 sn sonra olum: iki kolda da -1. A: Min. damage degismez, olcum satiri; B: Min. damage 70.
-    local a1, b1 = both(life_body, function() tick(4) end)
-    check(a1.md ~= nil and a1.md ~= 70 and a1.dry and not a1.live and a1.delta == "1 -1 1",
-        "V1.0.108: cover_body A kolu: kosullar saglaninca olay yazilir, Min. damage degismez, 'olcum' satiri (MD " .. tostring(a1.md)
-        .. ", satir " .. tostring(a1.dry) .. ", olay / puan / kare " .. tostring(a1.delta) .. ")")
-    check(b1.md == 70 and b1.live and not b1.dry and b1.delta == "1 -1 1",
-        "V1.0.108: cover_body B kolu: Min. damage gecici 70, ayni olay tanimi (MD " .. tostring(b1.md) .. ", satir "
-        .. tostring(b1.live) .. ", olay / puan / kare " .. tostring(b1.delta) .. ")")
-    -- Pencere aday basina (cover_body 5 sn): olaydan ~4 sn sonraki olum de olaya yazilir (3 sn'lik pencerede yazilmazdi).
-    local a2, b2 = both(life_body, function()
-        W.body_dmg[2] = 0
-        tick(250)
-    end)
-    check(a2.delta == "1 -1 1" and b2.delta == "1 -1 1",
-        "V1.0.108: cover_body penceresi 5 sn: olaydan 4 sn sonraki olum -1 (A " .. tostring(a2.delta) .. ", B " .. tostring(b2.delta) .. ")")
-    -- Kill (+1), pencere boyunca olum yok.
-    local a3, b3 = both(life_body, function()
-        tick(60)
-        kill()
-        W.body_dmg[2] = 0
-        tick(340)
-    end)
-    check(a3.delta == "1 1 1" and b3.delta == "1 1 1",
-        "V1.0.108: cover_body olayindan sonraki kill +1 (A " .. tostring(a3.delta) .. ", B " .. tostring(b3.delta) .. ")")
-    -- Kosul kesintisiz surerse: pencere bitince yeni olay acilir (iki kolda ayni hizda). Ilki 0 puanla kapanir, ikincisi
-    -- olumle -1.
-    local a4, b4 = both(life_body, function() tick(330) end)
-    check(a4.delta == "2 -1 1" and b4.delta == "2 -1 1",
-        "V1.0.108: kosul surdukce her pencerede bir olay, iki kolda ayni sayida (A " .. tostring(a4.delta) .. ", B "
-        .. tostring(b4.delta) .. ")")
 
     -- peek_self: saklanmis dururken yanda oldurucu atis. A kolunda yurunmez (olcum satiri), B kolunda peek baslar.
     local function life_peek(scenario)
@@ -4927,12 +4947,14 @@ do
         ORIGIN[1] = { 0, 0, 0 }
         tick(220)
     end)
-    check(pa2.delta == "1 1 1" and pb2.delta == "1 1 1",
-        "V1.0.108: peek_self olayindan sonraki 3 sn'de kill +1 (A " .. tostring(pa2.delta) .. ", B " .. tostring(pb2.delta) .. ")")
-    -- peek_self "after" olcusuyle sayilir: eski "peek" olcusu (peek basina sayim) ayni peek'i ikinci kez yazmaz.
+    check(pa2.delta == "1 0 0" and pb2.delta == "1 0 0",
+        "V1.0.109: peek_self olayindan sonraki kill +1, canin sonundaki olum -1 (A " .. tostring(pa2.delta) .. ", B " .. tostring(pb2.delta) .. ")")
+    -- peek_self "after" olcusuyle sayilir: eski "peek" olcusu (peek basina sayim) ayni peek'i ikinci kez yazmaz; V1.0.109:
+    -- bir canda en fazla bir olayli can.
     local ps_stat = stats("peek_self")
-    check(ps_stat.a.n >= 2 and ps_stat.b.n >= 2 and ps_stat.b.n <= 4,
-        "V1.0.108: peek_self olaylari bir kez sayilir (A " .. tostring(ps_stat.a.n) .. " olay, B " .. tostring(ps_stat.b.n) .. " olay)")
+    check(ps_stat.a.n >= 2 and ps_stat.b.n >= 2 and ps_stat.a.n <= ps_stat.a.l and ps_stat.b.n <= ps_stat.b.l,
+        "V1.0.108: peek_self olaylari bir kez sayilir (A " .. tostring(ps_stat.a.n) .. " olayli can / " .. tostring(ps_stat.a.l)
+        .. " can, B " .. tostring(ps_stat.b.n) .. " / " .. tostring(ps_stat.b.l) .. ")")
 
     -- retreat4 reddedilirse cover_body calismaz, kulvar bekler (yeniden yukleme: kayitta retreat4 "A").
     fire("shutdown")
@@ -4956,9 +4978,9 @@ do
     local idle_md, idle_line = md.value, printed("siperli govde", at3)
     W.body_dmg[2] = 0
     die()
-    check(ok3 and line3 ~= nil and line3:find("hareket: bekliyor", 1, true) ~= nil and wait_line3:find("cover_body", 1, true) == nil
+    check(ok3 and line3 ~= nil and line3:find("hareket: bitti", 1, true) ~= nil and wait_line3:find("cover_body", 1, true) == nil
         and idle_md ~= 70 and idle_line == nil,
-        "V1.0.108: retreat4 reddedilmisse cover_body olculmez, kulvar bekler, Min. damage'a dokunulmaz (" .. tostring(err3) .. " | "
+        "V1.0.109: retreat4 reddedilmisse hareket kulvari biter (cover_body listede yok), Min. damage'a dokunulmaz (" .. tostring(err3) .. " | "
         .. tostring(line3) .. " | MD " .. tostring(idle_md) .. ")")
 
     fresh()
@@ -4968,6 +4990,253 @@ do
     ORIGIN[1], W.weapon_class, W.threat = o1, wc_was, thr_was
     fire("player_spawn", { userid = 1 })
     tick(20)
+end
+
+-------------------------------------------------------------------------------
+-- V1.0.109: deney karar kurali (3 bakis, esik z 2.90 / 2.05 / 1.68, Welch varyansi, guvenlik siniri, kill kapisi) ve
+-- eski kaydin (surum 1) tasinmasi. Kayit yeniden yuklemeyle verilir, bos canlar oynanir, karar / bakis okunur.
+-------------------------------------------------------------------------------
+do
+    local function reload(data)
+        fire("shutdown")
+        db.nykle_win_gs_xp = data
+        for name in pairs(callbacks) do callbacks[name] = nil end
+        for i = #refs_by_label, W.refs_before + 1, -1 do refs_by_label[i] = nil end
+        local from = #prints + 1
+        local ok, err = pcall(fn)
+        local xp_ref = find_ref("Experiments (auto A/B test per life, keeps what wins)")
+        local afk = find_ref("  » Auto AFK (no input 8 s after spawn)")
+        if xp_ref ~= nil then xp_ref.value = true end
+        if afk ~= nil then afk.value = false end
+        return ok, err, from
+    end
+    -- Bos can (kill / mermi / olay yok). Donus: "deney: can" satiri.
+    local function empty_life()
+        local from = #prints + 1
+        fire("player_spawn", { userid = 1 })
+        tick(2)
+        local line = printed("deney: can", from) or ""
+        fire("player_death", { userid = 1, attacker = 2, weapon = "ssg08" })
+        tick(1)
+        return line
+    end
+    local function arm(l, k, kk, n, x, q) return { l = l, k = k, kk = kk, n = n or 0, x = x or 0, q = q or 0 } end
+    local W_sees2, W_threat = W.sees[2], W.threat
+    W.sees[2], W.sees[3], W.speed, W.flags, W.z = false, false, 0, 1, 0
+
+    -- 1. Ara bakis: kol basina 100 canda z +2.15 (esik 2.90): karar yok, siradaki bakis 2 (kayitta da).
+    local ok1, err1, from1 = reload({ v = 2, life = 100, n = 198, c = { sniper_hs = { look = 1,
+        a = arm(99, 80, 220), b = arm(99, 120, 330) } } })
+    local motor = printed("deney motoru: ", from1)
+    empty_life()
+    empty_life()
+    local mid = printed("deney ara bakis: sniper_hs", from1)
+    local s1 = db.nykle_win_gs_xp.c.sniper_hs
+    check(ok1 and motor ~= nil and motor:find("karar kurali: 3 bakis, esik z 2.90 / 2.05 / 1.68", 1, true) ~= nil,
+        "V1.0.109: yukleme satiri karar kuralini yazar (" .. tostring(err1) .. " | " .. tostring(motor and motor:sub(-60)) .. ")")
+    check(mid ~= nil and mid:find("sniper_hs 1/3, karar yok, devam (z +2.15, esik 2.90)", 1, true) ~= nil
+        and mid:find("bakis 2/3: kol basina 200 can", 1, true) ~= nil and s1 ~= nil and s1.st == nil and s1.look == 2
+        and s1.a.l == 100 and s1.b.l == 100 and printed("deney SONUCU: sniper_hs", from1) == nil,
+        "V1.0.109: ilk bakista 0 < z < 2.90: karar yok, bakis 2 kayitta (" .. tostring(mid) .. ")")
+
+    -- 2. Ikinci bakis: kol basina 200 canda z +2.74 (2.90'in altinda ama 2.05'in ustunde): kabul.
+    local ok2, err2, from2 = reload({ v = 2, life = 300, n = 398, c = { sniper_hs = { look = 2,
+        a = arm(199, 160, 440), b = arm(199, 230, 600) } } })
+    empty_life()
+    empty_life()
+    local v2 = printed("deney SONUCU: sniper_hs", from2)
+    check(ok2 and v2 ~= nil and v2:find("KABUL, kalici (2. bakista belirgin daha iyi (z +2.74 >= 2.05))", 1, true) ~= nil
+        and db.nykle_win_gs_xp.c.sniper_hs.st == "B",
+        "V1.0.109: ikinci bakista esik 2.05 (" .. tostring(err2) .. " | " .. tostring(v2) .. ")")
+
+    -- 3. Guvenlik siniri: siper adayinin kendi olcusu iyi (z +1.34) ama iki kolda 30 canda can basina kill z -4.73: A.
+    local ok3, err3, from3 = reload({ v = 2, life = 60, n = 58, c = { hit_cover = { look = 1,
+        a = arm(29, 40, 100, 10, 0, 10), b = arm(29, 5, 7, 10, 5, 5) } } })
+    empty_life()
+    empty_life()
+    local v3 = printed("deney SONUCU: hit_cover", from3)
+    check(ok3 and v3 ~= nil and v3:find("RED, eski ayar kalir (can basina kill belirgin dustu (z -4.73, guvenlik siniri))", 1, true) ~= nil
+        and db.nykle_win_gs_xp.c.hit_cover.st == "A",
+        "V1.0.109: guvenlik siniri (30+ can, kill/can z <= -3) adayin kendi olcusunden once gelir (" .. tostring(err3) .. " | " .. tostring(v3) .. ")")
+
+    -- 4. Kill kapisi: zarar adayi ikinci bakista z +4.11 ama can basina kill z < 0: kabul edilmez, son bakisa kalir.
+    local ok4, err4, from4 = reload({ v = 2, life = 310, n = 302, c = { peek_static = { look = 2,
+        a = arm(150, 130, 360, 240, 130.3, 98.0), b = arm(152, 115, 320, 241, 100.0, 70.0) } } })
+    empty_life()
+    local v4 = printed("deney ara bakis: peek_static", from4)
+    local s4 = db.nykle_win_gs_xp.c.peek_static
+    check(ok4 and v4 ~= nil and v4:find("peek_static 2/3, karar yok, devam (z +4.11, esik 2.05)", 1, true) ~= nil
+        and v4:find("kill/can z -0.", 1, true) ~= nil and s4.st == nil and s4.look == 3,
+        "V1.0.109: kill disindaki olcude kabul icin can basina kill z >= 0 sart (" .. tostring(err4) .. " | " .. tostring(v4) .. ")")
+
+    -- 5. Eski kayit (surum 1): kk tahminle (1.73 k + k^2 / l), "after" adayinin olay sayimlari sifirlanir; karar
+    -- verilmis aday dokunulmaz. Kayit surum 2 yazilir; ikinci yuklemede tasima tekrarlanmaz.
+    local ok5, err5, from5 = reload({ v = 1, life = 500, n = 480, c = {
+        unsafe_head = { a = arm(60, 40, nil), b = arm(61, 55, nil) },
+        hit_cover = { a = arm(10, 3, nil, 12, -5, 9), b = arm(10, 4, nil, 11, -2, 6) },
+        sniper_hs = { st = "B", a = arm(80, 60, nil), b = arm(80, 70, nil) } } })
+    local moved = printed("deney: kayit V1.0.109 kuralina tasindi (2 aday", from5)
+    empty_life()
+    local d5 = db.nykle_win_gs_xp
+    local uh, hc5 = d5.c.unsafe_head, d5.c.hit_cover
+    check(ok5 and moved ~= nil and d5.v == 2 and math.abs(uh.a.kk - 95.866667) < 1e-4 and math.abs(uh.b.kk - 144.740164) < 1e-4
+        and hc5.a.n == 0 and hc5.b.n == 0 and hc5.a.x == 0 and hc5.b.x == 0 and hc5.a.q == 0 and hc5.a.l + hc5.b.l == 21
+        and d5.c.sniper_hs.st == "B",
+        "V1.0.109: surum 1 kaydi tasinir (" .. tostring(err5) .. " | " .. tostring(moved) .. " | kk " .. tostring(uh and uh.a.kk) .. " / "
+        .. tostring(uh and uh.b.kk) .. ", siper olay " .. tostring(hc5 and hc5.a.n) .. ")")
+    local saved = d5
+    local ok6, err6, from6 = reload(saved)
+    empty_life()
+    local uh6 = db.nykle_win_gs_xp.c.unsafe_head
+    check(ok6 and printed("kuralina tasindi", from6) == nil and math.abs(uh6.a.kk - 95.866667) < 1e-4,
+        "V1.0.109: surum 2 kayit tekrar tasinmaz (" .. tostring(err6) .. " | kk " .. tostring(uh6 and uh6.a.kk) .. ")")
+
+    -- Temizlik: kayitlar silinir, deney motoru kapali (eski testlerin varsayimi).
+    local reset_ref = find_ref("Reset experiment results")
+    reset_ref.value()
+    find_ref("Experiments (auto A/B test per life, keeps what wins)").value = false
+    W.sees[2], W.threat = W_sees2, W_threat
+    fire("player_spawn", { userid = 1 })
+    tick(10)
+end
+
+-------------------------------------------------------------------------------
+-- V1.0.109: log ekleri (denetim). Vurulma satirinda sikmama sebebi, sen ozetinde AA durumu basina tick (toplam /
+-- goruluyorken), dbg yuk satirinda try() hatalari, silah grubu secici baska gruptayken uyari satiri.
+-------------------------------------------------------------------------------
+do
+    W.dead, W.flags, W.z, W.speed, W.freeze, W.menu_open, W.in_duck = nil, 1, 0, 0, nil, false, nil
+    local W_sees2, W_head2 = W.sees[2], W.head_dmg[2]
+    fire("player_spawn", { userid = 1 })
+    fire("round_start")
+    -- 1. Dusman 2 kafadan vurulabilir, aimbot ates etmedi (aim_fire yok); dusman 2 seni vurur.
+    W.sees[2], W.head_dmg[2], W.sees[3], W.head_dmg[3] = true, 100, false, 0
+    tick(40)
+    local from = #prints + 1
+    fire("player_hurt", { userid = 1, attacker = 2, dmg_health = 20, hitgroup = 2, weapon = "ssg08" })
+    local hurt = printed("dbg vurulma-detay:", from)
+    check(hurt ~= nil and hurt:find("vurulabilir gordun, 0 ates | sikmama sebebi: ", 1, true) ~= nil,
+        "V1.0.109: vurulabilirken sikmadiysan vurulma satiri sebebi yazar (" .. tostring(hurt and hurt:match("sen onu .*")) .. ")")
+    -- Ates ettiysen sebep yazilmaz.
+    fire("aim_fire", { target = 2, hit_chance = 90, damage = 100, hitgroup = 1, backtrack = 0, id = 77 })
+    tick(2)
+    from = #prints + 1
+    fire("player_hurt", { userid = 1, attacker = 2, dmg_health = 20, hitgroup = 2, weapon = "ssg08" })
+    local hurt2 = printed("dbg vurulma-detay:", from)
+    check(hurt2 ~= nil and hurt2:find("1 ates", 1, true) ~= nil and hurt2:find("sikmama sebebi", 1, true) == nil,
+        "V1.0.109: ates ettiysen sikmama sebebi yazilmaz (" .. tostring(hurt2 and hurt2:match("sen onu [^|]*")) .. ")")
+
+    -- 2. Round ozeti: AA durumu basina tick, goruluyorken olanlarla (dusman 2 kafani goruyordu).
+    W.sees[2], W.head_dmg[2] = false, 0
+    tick(30)
+    from = #prints + 1
+    fire("round_start")
+    local me = printed("dbg sen ozeti:", from)
+    local part = me ~= nil and me:match("| durum tick %(toplam/goruluyorken%): (.*)$") or nil
+    local total, seen_n = 0, 0
+    for _, a, b in (part or ""):gmatch("([%a ]+) (%d+)/(%d+)") do
+        total, seen_n = total + tonumber(a), seen_n + tonumber(b)
+    end
+    local live = me ~= nil and tonumber(me:match("dbg sen ozeti: (%d+) tick canli")) or -1
+    check(part ~= nil and total == live and seen_n > 0 and seen_n < total,
+        "V1.0.109: sen ozetinde durum basina tick, toplami canli tick'e esit (" .. tostring(part) .. " | canli " .. tostring(live) .. ")")
+
+    -- 3. dbg yuk: try() hatasi sayilir, pencerenin ilk hatasi yazilir, satirdan sonra sifirlanir.
+    tick(1100)
+    fire("round_start") -- onceki pencere kapanir (varsa eski hatalar bu satirda kalir)
+    W.menu_err = "menu hata testi"
+    tick(1100)
+    W.menu_err = nil
+    from = #prints + 1
+    fire("round_start")
+    local load = printed("dbg yuk:", from)
+    tick(1100)
+    from = #prints + 1
+    fire("round_start")
+    local load2 = printed("dbg yuk:", from)
+    check(load ~= nil and (tonumber(load:match("| api hatasi (%d+) %(ilk: ")) or 0) >= 68
+        and load:find("menu hata testi", 1, true) ~= nil and load2 ~= nil and load2:find("api hatasi", 1, true) == nil,
+        "V1.0.109: dbg yuk satirinda api hatasi sayisi ve ilk hata, sonra sifir (" .. tostring(load and load:match("| api hatasi.*"))
+        .. " / sonraki: " .. tostring(load2 and load2:match("| api hatasi.*")) .. ")")
+
+    -- 3b. Olumden hemen once (0.15 sn icinde) kafanin yanindan gecen baska dusmanin mermisi olum aninda iska sayilir
+    -- (round sunucusunda round basi listeyi siliyordu); olduren dusmaninki sayilmaz.
+    fire("player_spawn", { userid = 1 })
+    tick(10)
+    from = #prints + 1
+    fire("bullet_impact", { userid = 3, x = 0, y = 0, z = 64 })
+    fire("bullet_impact", { userid = 2, x = 0, y = 0, z = 66 })
+    tick(1)
+    fire("player_hurt", { userid = 1, attacker = 2, dmg_health = 100, hitgroup = 1, weapon = "ssg08" })
+    fire("player_death", { userid = 1, attacker = 2, weapon = "ssg08", headshot = true })
+    local miss_line, miss_i = printed("iska:", from)
+    local miss_two = miss_i ~= nil and printed("iska:", miss_i + 1) or nil
+    check(miss_line ~= nil and miss_two == nil, "V1.0.109: olum aninda bekleyen iska islenir, olduren dusmaninki sayilmaz ("
+        .. tostring(miss_line) .. " | ikinci: " .. tostring(miss_two) .. ")")
+    fire("player_spawn", { userid = 1 })
+    tick(10)
+
+    -- 3c. Senin eski cvar degerlerinin kaydi (cokmede geri yazilsin diye) degisince turun sonunda bir kez diske yazilir;
+    -- degismeyen saniyelerde yazilmaz.
+    local boost = find_ref("FPS boost (shadows / 3D sky / post-process off)")
+    tick(70)
+    local f0 = W.flushes
+    boost.value = false
+    tick(70)
+    local f1 = W.flushes
+    boost.value = true
+    tick(70)
+    local f2 = W.flushes
+    tick(140)
+    local f3 = W.flushes
+    check(boost ~= nil and f1 - f0 == 1 and f2 - f1 == 1 and f3 == f2 and sky.value == 0,
+        ("V1.0.109: cvar kaydi degisince bir kez diske yazilir, sonra yazilmaz (%d / %d / %d)"):format(f1 - f0, f2 - f1, f3 - f2))
+
+    -- 4. Silah grubu secici baska grupta (menu kapali): grup ayarli kurallar yazilmaz, dakikada bir uyari satiri.
+    -- Secici GameSense'te yuklemede bulunur; sahte menuye eklenip lua yeniden yuklenir, sonra geri alinir.
+    local wt = newref("combo", "Weapon type", "Pistol", { "Global", "Pistol", "SSG 08", "AWP", "Rifle" })
+    REFERENCE["RAGE>Weapon type>Weapon type"] = { wt }
+    local function reload_script()
+        fire("shutdown")
+        for name in pairs(callbacks) do callbacks[name] = nil end
+        for i = #refs_by_label, W.refs_before + 1, -1 do refs_by_label[i] = nil end
+        local ok_r, err_r = pcall(fn)
+        local a = find_ref("  » Auto AFK (no input 8 s after spawn)")
+        if a ~= nil then a.value = false end
+        return ok_r, err_r
+    end
+    local ok_w, err_w = reload_script()
+    fire("player_spawn", { userid = 1 })
+    from = #prints + 1
+    tick(64 * 3)
+    local note, note_i = printed("silah grubu: menude 'Pistol' secili, elindeki silahin grubu 'SSG 08'", from)
+    local again = note_i ~= nil and printed("silah grubu:", note_i + 1) or nil
+    W.tick = W.tick + 64 * 61
+    from = #prints + 1
+    tick(4)
+    local later = printed("silah grubu:", from)
+    wt.value = "SSG 08"
+    W.tick = W.tick + 64 * 61
+    from = #prints + 1
+    tick(64)
+    local fixed = printed("silah grubu:", from)
+    check(ok_w and note ~= nil and again == nil and later ~= nil and later:find("cagri)", 1, true) ~= nil and fixed == nil,
+        "V1.0.109: secici baska gruptayken dakikada bir uyari, dogru gruptayken yok (" .. tostring(err_w) .. " | "
+        .. tostring(note) .. " | " .. tostring(later and later:match("%(%d+ cagri%)")) .. " | " .. tostring(fixed) .. ")")
+    -- Menu acikken (baska grubu inceliyor olabilirsin) uyari yok.
+    wt.value, W.menu_open = "Rifle", true
+    W.tick = W.tick + 64 * 61
+    from = #prints + 1
+    tick(64)
+    local open_note = printed("silah grubu:", from)
+    W.menu_open = false
+    check(open_note == nil, "V1.0.109: menu acikken silah grubu uyarisi yazilmaz (" .. tostring(open_note) .. ")")
+    REFERENCE["RAGE>Weapon type>Weapon type"] = nil
+    local ok_b, err_b = reload_script()
+    check(ok_b, "V1.0.109: secici kaldirilip yeniden yuklenir (" .. tostring(err_b) .. ")")
+    W.sees[2], W.head_dmg[2] = W_sees2, W_head2
+    fire("player_spawn", { userid = 1 })
+    tick(10)
 end
 
 errs = errors_since(1)

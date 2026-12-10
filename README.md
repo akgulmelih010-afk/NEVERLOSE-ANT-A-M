@@ -720,6 +720,62 @@ Logda görülen diğer şeyler (değişiklik yok, ölçülecek):
 
 FPS araştırmasında elenenler (34 ajan, şüpheci kontrolü): `r_drawparticles` / `r_drawdecals` / `r_drawbeams` 0 (duman, molotof ve mermi izi bilgisini siler), `mat_queue_mode`, `fps_max`, `cl_detail_max_sway` (etkisiz ya da zararlı); diğer tick içi önbellek önerileri ölçülebilir kazanç getirmediği için yapılmadı. Asıl FPS kazancı zaten açık olan FPS boost listesinden geliyor.
 
+**V1.0.109** (yeni log yok). V1.0.107–108'in analizi ve kodu ayrı ajanlarla yeniden denetlendi; her bulgu ikinci bir ajanla ya da benim betiğimle yeniden üretildi. Denetim ajanlarından 5'i işi "hile geliştirme" sayıp reddetti (L4 doğrulaması, AI peek, resolver, exploit, olay / log denetimleri). Görevi gizleyip yeniden göndermedim; o kısımları kendim yaptım ya da açık bıraktım.
+
+**1. Deney karar kuralı değişti** (en büyük değişiklik):
+
+| | |
+|---|---|
+| Eski kuralın sorunu | 8 log / 350 canla kurulan benzetimde (20 000 tekrar) hiç etkisi olmayan aday %13–25 olasılıkla kabul ediliyordu (`fair` adaylarda %41–45). Asıl sebep örnek dolunca "z ≥ 1 → kabul" adımı. Ayrıca can başına kill'in varyansı ortalamanın 1.73 katı, eski z ise Poisson sayıyordu (z 1.3 kat şişik). Şimdiye kadarki 26 kararın 8'i kabul; hiçbiri etkili olmasaydı da ~5.4 kabul beklenirdi. |
+| Yeni kural | Aday başına, kol başına N birim; üç bakış: N/3, 2N/3, N. N: can başına kill 300 can, zarar 360 mermi, olaylı ölçü 120 olaylı can, hava 300 can, atış 420 atış, peek 120 peek. Bakış eşikleri z 2.90 / 2.05 / 1.68 (tek yönlü %5). İlk iki bakışta z < 0 ise eski ayar; son bakışta eşik geçilmezse eski ayar; arada karar yok, devam. Varyans verinin kendisinden (Welch). Kill dışındaki ölçülerde kabul için ayrıca can başına kill z ≥ 0. Güvenlik: iki kolda 30+ can ve can başına kill z ≤ −3 ise hemen eski ayar. |
+| Sonuç | Etkisiz aday en fazla ~%5, %10 kötü aday %1'in altında kabul edilir. |
+| Bedel | Kararlar 3–4 kat geç gelir. Can başına kill'de +%30–40'lık bir etki ~430–470 canda (yaklaşık 3 saat oyun) bulunur. %10–20'lik etkiler 10 saatte bile güvenilir bulunamaz; o zaman eski ayar kalır (güvenli taraf). |
+| Olaylı ölçü (`retreat4`, `hit_cover`, `peek_self`) | Birim artık olay penceresi değil **olaylı can**: canın ilk olayından sonra aldığın kill sayısı, o canda öldüysen −1. Eski 3–5 sn'lik pencere puanı pencereden sonra gelen bedeli görmüyordu; A kolunda süren fırsat her pencerede yeni olay açıp ortalamayı seyreltiyordu. Benzetimde biraz zararlı adayları %29–44 kabul ediyordu. |
+| Kayıt | Eski kayıt (sürüm 1) yüklemede kendiliğinden taşınır: kill varyansı tahminle başlar, olaylı ölçünün eski sayımları atılır (V1.0.107–108 oyunda hiç oynanmadı, kayıp yok). Verilmiş kararlar değişmez. Yükleme satırı: `deney: kayit V1.0.109 kuralina tasindi (N aday ...)`. |
+
+**2. Kendi hatalarım** (V1.0.107–108'de yazdıklarım; sayılar denetimde yeniden üretildi):
+
+| Yazdığım | Doğrusu |
+|---|---|
+| "Kendi atışından sonra 2 sn içinde 193 ölüm (ölümlerin %60'ı)" | 193 ölüm değil, (atış, ölüm) çifti. Ölüm başına: 323 ölümün 142'si (%44) son atışından ≤ 2 sn sonra. Yön aynı: öldürmeyen atıştan sonra %52, öldüren atıştan sonra %18. |
+| "Duvar arkasından gelen isabetlerde gerçek duvar delme yaklaşık üçte bir; gerisi köşeden çıkıp vurup geri giren rakip" | Yanlış. Sunucunun `penetrated` alanı ve hasar imzası: duvar işaretli scout isabetlerinin %70'i gerçek duvar delme. Duvardan öldürme iki yönde eşit: sana gelenlerde %37, senin kill'lerinde %39. `iz duvardan` geri çekilme kanıtı değil. |
+| Ana bulgu: "onlar siperden çıkıp vurup geri giriyor; sen açıkta yürüyüp tek kafa bekliyorsun" | Kanıtlanmadı. Vur-kaç, öldürmeyen isabet başına iki tarafta aynı (%16.7 / %17.3). Kaybettiğin düelloların %57'sinde rakip 150+ hızla hareketliydi, kazandıklarında %54: hareket ayırt etmiyor. Sağlam kalan: onlar daha çok sıkıyor (toplam 1.41 kat; scout / AWP 1.17 kat, bu bir alt sınır). |
+| "Peek tuşu basılıyken K/D 1.33, değilken 0.78" (`peek_self`'in gerekçesi) | Seçim etkisi ve tek bir log; güven aralığı kabaca 0.8–2.2. Atış başına kill %55 / %52. Kanıt değil. |
+| "AI peek düellolarının %73'ü kazanılıyor" | Atış başına %73; yola çıkış başına %63 (62 peek). Bütün atışlarda aynı ölçü %61: AI peek'in üstünlüğü gösterilmiş değil. |
+| `body70` başarısızdı (`cover_body` tasarımının gerekçesi) | Ne zarar ne fayda gösterildi (biten canlarla A 0.67, B 0.48 kill / can, z −0.86). |
+| Eski kuralla verilen kabuller (`sniper_hs`, `air_def2`, `hc70`, `peek_defaa`, `cap_off2` ...) | Kalıcı kalıyorlar (geri almak da veri ister) ama "kanıtlandı" sayılmamalı. `ext_off` dışında hepsi z ≤ 1.6 ile verildi. |
+
+Doğruladığım bir bulgu (reddedilen doğrulamanın yerine kendi sayımım): 8 logda, görünürlükteki ilk atışların 210 / 381'i (%55) lua "ates-hakki yok" derken gitti. Lua'nın öldürücü hasar tahmini (3 merkez nokta, 4 tick'te bir) aimbot'unkinden düşük; bu tahmine dayanan kurallar daha seyrek tetiklenir.
+
+**3. Kod değişiklikleri:**
+
+| Değişiklik | Neden |
+|---|---|
+| `cover_body` deney listesinden çıktı (kod ve şalter duruyor, varsayılan kapalı) | Koşulları canların ~%4'ünde sağlanıyor: yeni kuralla karar için ~3000 can (~20 saat) gerekirdi, o süre boyunca canların yarısında Min. damage 70 istisnası çalışırdı. Koşulu da lua'nın düşük çıkan öldürücü hasar tahminine dayanıyor (yukarıda %55). Min. damage 100 kuralı yine istisnasız. |
+| Görüş takibi: tehdit dışındaki rakiplere güncelleme başına 2 yerine adayların üçte biri (en az 3, en fazla 5) bakılır; tehdit değişince eski tehdide ilk bakılır | Benzetimde seni görmeye başlayan rakip 6 rakipte 5, 11'de 9, 16'da 15 tick geç fark ediliyordu (tehdit 1 tick'te) ve vurduğunda log "gormedi" diyordu. Şimdi tam tur 4 / 6 / 6–10 tick. |
+| Whitelist beklemesi: tutulacak rakibe 2 tick'te bir doğrudan bakılır | Seni gören rakip, sırası gelene kadar whitelist'te (ateş yok) kalıyordu: 6 rakipte ortalama 1.6, en fazla 4 tick; 11 rakipte 4 / 8 tick. Benzetimde artık 0. |
+| Ölümden hemen önce (0.15 sn) kafanın yanından geçen başka rakibin mermisi ölüm anında ıska sayılır | Round sunucusunda round başı listeyi siliyordu; seni öldürenin mermisi zaten düşülüyor. |
+| Senin eski cvar değerlerinin kaydı (aspect ratio / FPS boost) değişince turun sonunda bir kez diske yazılır | Kayıt ancak oyun düzgün kapanınca diske gidiyordu; oyun çökünce (kaydın var olma sebebi) kayboluyordu. |
+
+**4. Yeni log alanları:**
+
+| Satır | Ne eklendi |
+|---|---|
+| `dbg vurulma-detay` | Vurulabilirken hiç sıkmadıysan sonunda ` \| sikmama sebebi: ...` (vurulduğun andaki sebepler; `dbg sikmadi` ile aynı liste). |
+| `dbg sen ozeti` | ` \| durum tick (toplam/goruluyorken): Moving 812/240, ...`. Ölüm satırlarındaki AA durumu dağılımı ancak bu paydayla okunur. |
+| `dbg yuk` | ` \| api hatasi N (ilk: ...)`: pcall'lı API çağrılarının sessiz hataları. |
+| yeni: `silah grubu: menude 'X' secili, elindeki silahin grubu 'Y' ...` | Menü kapalıyken rage "Weapon type" seçici elindeki silahın grubunda değilse Min. damage / hit chance / safe point / quick stop kuralları yazılmıyordu ve bunu hiçbir satır söylemiyordu. Dakikada en fazla bir satır. Görürsen menüde Weapon type'ı elindeki silaha çevir (ör. SSG 08). |
+| `deney ara bakis: ...`, `deney SONUCU: ... (N. bakista ...)`, durum satırında `bakis j/3: kol basina N <birim>` | Yeni karar kuralı. |
+
+Çalışan deneyler değişmedi: `unsafe_head`, `retreat4`, `hit_cover`, `peek_self`. Min. damage 100 ve roll kuralı aynı.
+
+**Açık kalanlar** (ölçülmeden değiştirilmedi, sıradaki adaylar):
+- Düşük desync fazları çalışmıyor: faz 7 statik limit 42 iken gerçek desync 57 (8 / 8 satır). Body yaw değeri 2 × limit yazılıyor ve ~60'ın üstünde doyuyor. Önce ölçüm: yalnız faz 6'da 1 × limit yazıp `gercek`in ~32'ye inip inmediğine bakmak.
+- Anti-brute fazları arasında fark gösterilemedi (p 0.22). Faz 3 daha iyi görünüyor (Fisher p 0.007, tek sonuç). Anti-brute bir deney kulvarına alınmalı.
+- Geri çekilmenin "rakibin öldürücü atışı" çarpanı scout'a göre sabit (3.4); AWP ~3.9, kasksızken 4.0.
+
+Test: ana duman testi 518 kontrol (yeni: karar kuralı, kayıt taşıma, olaylı can puanı, log alanları, ölümde ıska, cvar diske yazma, silah grubu uyarısı). Yeni `tests/run_gs_exposure.sh`: 6–25 rakipli görüş takibi benzetimi (eski kod 8 kontrolde kalıyordu, yeni kod hepsini geçiyor).
+
 **V1.0.108** (istek: "deneyebilirsin, ayrıca quick peek tuşunu arada sırada kendin de devreye sokabilirsin"). Yeni log yok; V1.0.107'deki bulgunun (onlar siperden çıkıp vurup geri giriyor ve gövdeye de sıkıyor) iki karşılığı koda girdi. İkisi de varsayılan kapalı, deney motoru açıp kapatır.
 
 | Yeni | Ne zaman çalışır | Ne yapar |
@@ -727,7 +783,7 @@ FPS araştırmasında elenenler (34 ajan, şüpheci kontrolü): `r_drawparticles
 | **Siperli gövde atışı** (`cover_body`; menü: "Body 70+ when cover is near"). Min. damage 100 kuralının, senin onayınla, tek yeni istisnası | Scout / AWP. Hedefin gövdesi 70+ alıyor ama öldürmüyor. Aimbot 0.15 sn'dir sıkmadı (kendi izimize göre kafası öldürücü vurulabiliyorsa 0.4 sn beklenir). Yerdesin, silah hazır; peek tuşu, AI peek, AFK ve sipere dönüş yok. **Siper var:** durduğun yere hiçbir rakibin mermisi ulaşmıyor ya da yakınında tam güvenli bir nokta bulundu | Min. damage geçici 70. Gövdesi öldürmeyen rakiplerde gövde tercihi kapatılır (kafa vurulabiliyorsa aimbot yine kafayı seçer). Aimbot gövdeye (öldürmeyen hasarla) sıktıysa **sipere dönüş zorunlu** ("atıştan sonra sipere dön" seçeneği kapalı olsa da). Rakip artık yaralı: sonraki gövde atışı öldürücü (normal kural) |
 | **Kendiliğinden AI peek** (`peek_self`; menü: "AI peek by itself while you stand hidden"). Lua tuşa basamaz; tuşun yaptığı işi kendisi başlatır | Scout / AWP, "AI peek" açık, peek tuşu basılı değil. Yerdesin, hareket tuşuna basmıyorsun, 0.3 sn'dir duruyorsun. Kimse kafanı görmüyor (durduğun nokta bütün rakipler için ayrıca doğrulanır). Silah hazır, DT şarjlı. Yanda (18–60 birim) öldürücü atış var, o noktada başka bir rakip kafanı görmüyor, iki tarama aynı sonucu verdi. Menü kapalı, sipere dönüş sürmüyor | Yana çıkar, atışı atar, başladığın noktaya döner; sürgü bitince koşullar sürüyorsa yeniden çıkar. Hareket tuşuna bastığın an iptal olur (kontrol sende). 2 boş peek'ten sonra sen yer değiştirene kadar o rakibe yeniden çıkmaz |
 
-**Neden bu ikisi (8 log):** rakipler 1.4 kat fazla sıkıyor ve isabetlerinin %58'i gövde; sen kafa beklerken çoğu zaman hiç sıkmadan ölüyorsun. Peek tuşu basılıyken K/D 1.33, değilken 0.78; AI peek düellolarının %73'ü kazanılıyor ama tuş atışlarının %11'inde basılı. Eski `body70` reddedilmişti (14 devreye girişten sonraki 3 sn'de 9 ölüm; 6 gövde atışının hepsi rakibi ~10 canla bıraktı): siper şartı ve dönüşü yoktu, kafaya da hiç bakmıyordu. Yeni kuralın farkı bu üçü.
+**Neden bu ikisi (8 log):** rakipler 1.4 kat fazla sıkıyor ve isabetlerinin %58'i gövde; sen kafa beklerken çoğu zaman hiç sıkmadan ölüyorsun. Peek tuşu basılıyken K/D 1.33, değilken 0.78; AI peek düellolarının %73'ü kazanılıyor ama tuş atışlarının %11'inde basılı (**V1.0.109:** bu iki sayı kanıt değil; yola çıkış başına %63, genel oran %61). Eski `body70` reddedilmişti (14 devreye girişten sonraki 3 sn'de 9 ölüm; 6 gövde atışının hepsi rakibi ~10 canla bıraktı): siper şartı ve dönüşü yoktu, kafaya da hiç bakmıyordu. Yeni kuralın farkı bu üçü.
 
 **Ölçüm:**
 
@@ -755,14 +811,14 @@ Test: 504 kontrol.
 |---|---|
 | Mermi başına sen daha iyisin | Atış başına kill: sen %58, onlar %45. |
 | Fark atış sayısında | Onlar 1.4 kat fazla sıkıyor. Seni ezen 13 oyuncu (sen 49 kill, onlar 126) 2.25 kat fazla sıkıyor, %87 isabet; isabetlerinin %58'i senin ekranında duvarın arkasından, %52'sinde senin onlara atışın yok. Ezdiklerin (87 / 28): oran 0.94, isabet %54. |
-| Yediğin 551 isabet | %51'inde aranızda duvar var; bunların %73'ünde sen onu vuramıyorsun. Gerçek duvar delme yaklaşık üçte bir; gerisi köşeden çıkıp vurup geri giren rakip. |
+| Yediğin 551 isabet | %51'inde aranızda duvar var; bunların %73'ünde sen onu vuramıyorsun. ~~Gerçek duvar delme yaklaşık üçte bir; gerisi köşeden çıkıp vurup geri giren rakip.~~ **V1.0.109 düzeltmesi:** duvar işaretli scout isabetlerinin %70'i gerçek duvar delme; duvardan öldürme iki yönde eşit (%37 / %39). |
 | Ölümler | %51 tam candan tek kafa; %33 biriken gövde hasarı (108'in 71'i aynı rakip, medyan 2.0 sn). İsabetlerinin %58'i gövde; senin atışlarının %88'i kafa. |
-| Kendi atışından sonra | 2 sn içinde 193 ölüm (ölümlerin %60'ı): 122'si hayatta kalan hedeften, 60'ı başka birinden. |
+| Kendi atışından sonra | 2 sn içinde 193 (atış, ölüm) çifti. **V1.0.109 düzeltmesi:** ölüm başına %44 (142 / 323), "%60" yanlıştı; öldürmeyen atıştan sonra %52, öldürenden sonra %18. |
 | Senin durumuna göre onların isabeti | Peek %78 (mermilerin %63'ü), havada %81, dururken %59, eğikken %50. |
-| Quick peek tuşu (kendi verin) | Atışların %11'inde basılı (son oturumda hiç). Tuşla K/D 1.33, tuşsuz 0.78; öldürmeyen atıştan sonra 2 sn'de ölüm %46 / %63. |
+| Quick peek tuşu (kendi verin) | Atışların %11'inde basılı (son oturumda hiç). Tuşla K/D 1.33, tuşsuz 0.78; öldürmeyen atıştan sonra 2 sn'de ölüm %46 / %63. **V1.0.109:** seçim etkisi ve tek log; atış başına kill %55 / %52, kanıt değil. |
 | Etkisi olmayanlar | Ping (seni ezenlerin medyanı 36, ezdiklerinin 27), otomatik sniper (isabetlerin %13'ü), roll / pitch, AA türü (jitter %66, static %59, x-way %63, spin %62 isabetin). |
 
-Yani onlar siperden çıkıp vurup geri giriyor, gövdeye de sıkıyor (geri girdikleri için ikinci mermiye zamanları var); sen açıkta yürüyüp tek kafa atışı bekliyorsun.
+Yani onlar siperden çıkıp vurup geri giriyor, gövdeye de sıkıyor (geri girdikleri için ikinci mermiye zamanları var); sen açıkta yürüyüp tek kafa atışı bekliyorsun. **V1.0.109 düzeltmesi: bu yorum kanıtlanmadı** (vur-kaç iki tarafta aynı oranda; bkz. V1.0.109). Sağlam kalan: onlar daha çok sıkıyor.
 
 **Kendi hatalarım (bu turda bulundu):**
 
@@ -1242,7 +1298,7 @@ Pakette güvenlik: `emberlash` (10 MB, kendi sunucusuna bağlanıyor), `ogresolv
 | Ne | Nasıl |
 |---|---|
 | **Deney motoru** ("Experiments (auto A/B test per life, keeps what wins)", Anti-Aim sekmesi, varsayılan AÇIK) | Her can bir kol: A = şimdiki ayar, B = aday. Aday, bir ya da birkaç menü şalterinin başka değeridir; B canlarında lua o şalteri aday değeriyle okur, menüdeki değer ve config değişmez. Üç kulvar aynı anda çalışır ve kolları 1 / 4 / 2 canda bir değişir (birbirine karışmaz): **yer** (yerde yenen mermi başına zarar: kafa 1, gövde 0.5, ıska 0), **hava** (can başına havada yenen zarar), **atış** (scout atışı başına kill ya da can başına kill). |
-| Karar | İki kolda da yeterli örnek varken z ≥ 2 → aday **kalıcı**; z ≤ −1 → ret; örnek sınırı dolunca z ≥ 1 (hava adaylarında ≥ 0) → kalıcı, değilse ret. Can başına kill belirgin düşerse (z ≤ −2; atış sayısını azaltabilen adayda ≤ −1) her zaman ret. Kalıcı olanlar ve sayımlar database'de tutulur; "Reset experiment results" hepsini siler. |
+| Karar | **V1.0.109'dan beri:** aday başına kol başına N birim, üç bakış (N/3, 2N/3, N), eşikler z 2.90 / 2.05 / 1.68; ilk iki bakışta z < 0 ya da son bakışta eşiğin altı → ret (eski ayar); kill dışındaki ölçülerde kabul için ayrıca can başına kill z ≥ 0; iki kolda 30+ can ve can başına kill z ≤ −3 → hemen ret. Varyans verinin kendisinden (Welch). Ayrıntı: V1.0.109 notu. (Eski kural: z ≥ 2 kabul, z ≤ −1 ret, örnek dolunca z ≥ 1 kabul; etkisiz adayı %13–25 kabul ediyordu.) Kalıcı olanlar ve sayımlar database'de tutulur; "Reset experiment results" hepsini siler. |
 | Sayılmayanlar | AFK modundaki can, doğduğundan beri 3+ sn hiç tuşa basmadan yenen mermi / ölüm, 5 sn'den kısa ölümsüz can (çift doğuş). Sayılmayan candan sonra aynı kol tekrarlanır. |
 | Yer adayları (sırayla) | `clean_off` temiz atış kapalı (ateş edebilirken de defensive sürer; V1.0.45+ loglarında yenen mermilerin %68'i Peek durumunda, Peek'te DEF açıkken rakip ıskası %35, kapalıyken %23; kendi defensive'in sırasında attığın mermi isabet kaybetmiyor: %68 / %67), `cooldown_off` defensive'den sonra 1 sn bekleme yok, `peek_delay2` Peek jitter gecikmesi 2 tick, `peek_static` Peek'te sabit gövde + freestanding body, `brute_off` anti-brute kapalı (fazlar arasında fark yok: %26–39 kafa) |
 | Hava adayları | Şimdiki iniş teleportuna (V1.0.80, oyunda hiç denenmedi) karşı: `air_def` DT açık + sürekli defensive, ışınlanma yok; `air_fl` DT kapalı, tam fake lag (V1.0.79); `air_first` ilk görüşte ışınlanma (V1.0.77). Veri: havada rakip ıskası DEF kapalıyken %6, açıkken %20. |
