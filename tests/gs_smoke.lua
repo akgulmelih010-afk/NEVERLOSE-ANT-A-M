@@ -487,7 +487,7 @@ setfenv(fn, env)
 W.refs_before = #refs_by_label
 local ok, run_err = pcall(fn)
 check(ok, "yuklendi: " .. tostring(run_err))
-check(printed("V1.0.109 (GameSense edition) yuklendi") ~= nil, "surum satiri V1.0.109")
+check(printed("V1.0.110 (GameSense edition) yuklendi") ~= nil, "surum satiri V1.0.110")
 do
     local px, py, ps = find_ref("  » Panel position X"), find_ref("  » Panel position Y"), find_ref("  » Panel size")
     check(px ~= nil and px.value == 500 and py.value == 620 and ps.value == 160,
@@ -2742,7 +2742,7 @@ errs = errors_since(before)
 check(#errs == 0, "kapanis hatasiz" .. (#errs > 0 and (": " .. errs[1]) or ""))
 check(righthand.value == 1, "kapanista cl_righthand senin degerine doner (" .. tostring(righthand.value) .. ")")
 check(files["nykle_log.txt"] ~= nil and files["nykle_log.txt"]:find("ESKI OTURUM", 1, true) == nil
-    and files["nykle_log.txt"]:find("V1.0.109 (GameSense edition) yuklendi", 1, true) ~= nil,
+    and files["nykle_log.txt"]:find("V1.0.110 (GameSense edition) yuklendi", 1, true) ~= nil,
     "V1.0.41: yeni surumde log dosyasi sifirdan (eski surumun oturumu atildi) [" .. tostring(files["nykle_log.txt"]):sub(1, 200) .. "]")
 check(aspect.value == 0 and sky.value == 1 and notify.value == 8, "V1.0.35: kapanista aspect ratio, r_3dsky ve con_notifytime senin degerine doner ("
     .. tostring(aspect.value) .. ", " .. tostring(sky.value) .. ", " .. tostring(notify.value) .. ")")
@@ -4468,6 +4468,36 @@ do
         .. tostring(seen_target) .. ", " .. tostring(seen_other) .. ", " .. tostring(menu_start) .. ", " .. tostring(deagle_start)
         .. ", " .. tostring(master_off) .. ", " .. tostring(back_on) .. ")")
 
+    -- V1.0.110: donma suresinde (freeze time) baslamaz (yurunemez; bos peek sayilip rakip kilitleniyordu), bitince baslar.
+    W.speed = 100
+    tick(2)
+    W.speed = 0
+    from = #prints + 1
+    W.freeze = true
+    tick(120)
+    local frozen_start = printed(self_text, from)
+    W.freeze = nil
+    local thawed = wait_line(self_text, from, 120)
+    check(frozen_start == nil and thawed ~= nil,
+        "V1.0.110: donma suresinde kendiliginden peek baslamaz, donma bitince baslar (" .. tostring(frozen_start) .. ", "
+        .. tostring(thawed) .. ")")
+    -- V1.0.110: atistan sonra eve donulemezse (32 birimlik kenardan indin, geri cikilamaz) satir yazilir.
+    ORIGIN[1] = { 0, 18, 0 }
+    tick(4)
+    shot_id = shot_id + 1
+    W.next_attack = now() + 1.25
+    fire("aim_fire", { id = shot_id, target = 2, hitgroup = 1, damage = 120, hit_chance = 90, backtrack = 0, x = 500, y = 0, z = 70 })
+    fire("aim_miss", { id = shot_id, target = 2, hitgroup = 1, reason = "spread" })
+    tick(1)
+    ORIGIN[1] = { 0, 30, -32 }
+    local stranded = wait_line("ai peek: eve donulemedi", from, 60)
+    ORIGIN[1] = { 0, 0, 0 }
+    check(stranded ~= nil and stranded:find("eve donulemedi, 30 birim kaldi, yukseklik farki -32", 1, true) ~= nil,
+        "V1.0.110: AI peek eve donemezse kalan mesafe ve yukseklik farki yazilir (" .. tostring(stranded) .. ")")
+    W.speed = 100
+    tick(2)
+    W.speed = 0
+
     -- 2 bos peek (noktaya gidemedin, atis olmadi): o rakibe yer degistirene kadar yeniden cikilmaz; olcum satiri yazilir.
     from = #prints + 1
     local lock_line = wait_line("ai peek: 2 bos peek, bu dusmana sen yer degistirene kadar peek yok", from, 400)
@@ -5237,6 +5267,28 @@ do
     W.sees[2], W.head_dmg[2] = W_sees2, W_head2
     fire("player_spawn", { userid = 1 })
     tick(10)
+end
+
+-------------------------------------------------------------------------------
+-- V1.0.110: denetim duzeltmeleri. Ayni anda iki rakip sahte kayitta bekletilirken (whitelist) ikincisi vurursa
+-- vurulma satirindaki sikmama sebebi "gercek kayit bekleniyor" der (eskiden sadece ilk bekletilen icin).
+-------------------------------------------------------------------------------
+do
+    local s2, s3, h2, h3 = W.sees[2], W.sees[3], W.head_dmg[2], W.head_dmg[3]
+    W.sees[2], W.sees[3], W.head_dmg[2], W.head_dmg[3], W.speed = false, false, 100, 100, 0
+    tick(40)
+    W.sim_shift[2], W.sim_shift[3] = 10, 10
+    tick(3)
+    local w2, w3 = plist.get(2, "Add to whitelist"), plist.get(3, "Add to whitelist")
+    local from = #prints + 1
+    fire("player_hurt", { userid = 1, attacker = 3, dmg_health = 20, hitgroup = 2, weapon = "ssg08" })
+    local hurt = printed("dbg vurulma-detay:", from)
+    check(w2 == true and w3 == true and hurt ~= nil and hurt:find("gercek kayit bekleniyor (whitelist)", 1, true) ~= nil,
+        "V1.0.110: iki rakip bekletilirken ikincisinin vurusunda sebep whitelist der (" .. tostring(w2) .. ", " .. tostring(w3)
+        .. ", " .. tostring(hurt and hurt:match("sikmama sebebi: .*")) .. ")")
+    W.sim_shift[2], W.sim_shift[3] = 0, 0
+    W.sees[2], W.sees[3], W.head_dmg[2], W.head_dmg[3] = s2, s3, h2, h3
+    tick(40)
 end
 
 errs = errors_since(1)

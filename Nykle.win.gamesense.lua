@@ -186,7 +186,7 @@ local function nykle_main()
 
 local SCRIPT = "Nykle.win"
 -- Her guncellemede artar; yuklenince konsola yazilir ki hangi surumun calistigi belli olsun.
-local VERSION = "1.0.109"
+local VERSION = "1.0.110"
 -- V1.0.41 (istek): log dosyasi her yeni surumde sifirdan baslar; dosyada bu surumun yukleme satiri yoksa eski
 -- oturumlar atilir (karisik olmasin).
 -- V1.0.55: hangi surumun dosyasi oldugu veritabaninda da tutulur (uzun bir oturumda yukleme satiri 1 MB / 13000 satir
@@ -7488,7 +7488,9 @@ do
     -- Donus: "key" (Peek Assist tusu basili ya da AFK), "auto" (kendiliginden: tus yok, "AI peek" acik, scout / AWP,
     -- secenek acik ya da deney olcuyor) ya da nil (AI peek calismaz).
     local function allowed(lp, cmd, class)
-        if not ai_peek.available then
+        -- V1.0.110 (denetim): donma suresinde (freeze time) yurunemez; peek "sure doldu" ile bos sayiliyor, iki kezde o
+        -- rakibe kilit koyuyordu, kendiliginden modda deney olayi da yaziliyordu. ai_peek.frozen update_ai_peek'te.
+        if not ai_peek.available or ai_peek.frozen then
             return nil
         end
         local how = nil
@@ -7719,6 +7721,7 @@ do
             end
         end
         local user_input = user_moving(cmd)
+        ai_peek.frozen = frozen_period
         step(lp, cmd, class)
         if afk.on then
             afk_strafe(lp, cmd, user_input)
@@ -7759,7 +7762,14 @@ do
         end
 
         if ai_peek.mode == "back" then
-            if ai_peek.home == nil or move_to(cmd, mine, ai_peek.home) < 6 or now > ai_peek.until_time then
+            local left = ai_peek.home ~= nil and move_to(cmd, mine, ai_peek.home) or 0
+            if ai_peek.home == nil or left < 6 or now > ai_peek.until_time then
+                -- V1.0.110 (denetim): eve donulemediyse yazilir. walkable 40 birime kadar alcalan zemini kabul ediyor
+                -- (rampa); 18 birimden yuksek bir kenardan inildiyse geri cikilamaz. Ne siklikla oldugunu log soyleyecek.
+                if left >= 12 and on(menu.shot_log) then
+                    print(("[%s] ai peek: eve donulemedi, %d birim kaldi, yukseklik farki %+d"):format(SCRIPT,
+                        floor(left + 0.5), floor(mine.z - ai_peek.home.z + 0.5)))
+                end
                 stand(cmd)
                 ai_peek.mode, ai_peek.rest = nil, now + 0.3
                 if ai_peek.shot or own.last_shot >= ai_peek.started then
@@ -11605,7 +11615,10 @@ D.why = function(enemy, v, lp)
     if threat ~= nil and threat ~= enemy then
         reasons[#reasons + 1] = ("aimbot tehdidi baska: %s"):format(player_name(threat))
     end
-    if current.waiting == enemy then
+    -- V1.0.110 (denetim): current.waiting sadece bu tick bekletilen ILK rakibi tutar; ayni anda birden fazla rakip
+    -- whitelist'teyken digerleri icin bu sebep yazilmiyordu. Rakibin kendi bekleme sayaci (bekletiliyorsa > 0) bakilir.
+    local held = resolver.wait.enemies[enemy]
+    if current.waiting == enemy or (held ~= nil and held.ticks > 0) then
         reasons[#reasons + 1] = "gercek kayit bekleniyor (whitelist)"
     end
     if get("force_safe") == true or plist_get(enemy, PL.SAFE) == "On" then
