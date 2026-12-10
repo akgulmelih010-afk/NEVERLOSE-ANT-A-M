@@ -728,7 +728,7 @@ FPS araştırmasında elenenler (34 ajan, şüpheci kontrolü): `r_drawparticles
 | L4 F3 (havada düello %26) | Sayı yaklaşık tuttu (%32 / Peek %54) ama **yorum zayıf**: kazanç senin atışında, kayıp onun isabetinde ölçülüyor; havada nadiren sıktığın için hava kazancı az görünür (seçim yanlılığı). Doğru payda V1.0.109'un "durum tick (toplam/görülüyorken)" sayacı. |
 | AI peek | 62 peek'in hepsi 0–1 sn içinde bitti (salınım yok); hareket yazan diğer kodlarla çakışma yok; A kolu = kapalı. **Hata:** donma süresinde (freeze time) peek başlıyordu; yürünemediği için boş peek sayılıyor, ikide o rakibe kilit koyuyor, kendiliğinden modda deney olayı yazıyordu. Düzeltildi. |
 | Resolver | Oyuncu listesi ezmeleri her çıkış yolunda geri veriliyor; kalıcı takılı ezme yok; hafıza Steam ID ile. Sahte kayda atış %61 (90) / gerçek kayda %67 (377): fark anlamsız. **Hata:** "gerçek kayıt bekleniyor (whitelist)" sebebi sadece o tick bekletilen ilk rakip için yazılıyordu; aynı anda iki rakip bekletilince diğeri için yazılmıyordu. Düzeltildi. |
-| Exploit | Vurulduğun anların ~%96'sında exploit HS; DT neredeyse hiç kullanılmamış. Test ortamında 128 tick boyunca ayar yazımı sayıldı: sadece AA'nın paket başı yaw / body yaw değişimi var, DT / HS / rage ayarlarında sürekli yazım yok. Hata bulunamadı. |
+| Exploit | 551 vurulma satırının 523'ünde (%95) exploit HS; DT neredeyse hiç kullanılmamış. Test ortamında 128 tick boyunca ayar yazımı sayıldı: sadece AA'nın paket başı yaw / body yaw değişimi var, DT / HS / rage ayarlarında sürekli yazım yok. Hata bulunamadı. |
 | Olay / log | Çift sayım yok (kill-detay = düello "öldürdün", tüm loglarda birebir). "deney can sonu" toplamlarındaki 1–3 eksik otomatik AFK canları (tasarım gereği sayılmıyor). Düelloların ~%9'u 0.75 sn'lik boşluktan sonra aynı rakiple yeniden açılıyor: analizde birleştirilmeli. |
 
 | Değişiklik | Ne yapar |
@@ -738,6 +738,8 @@ FPS araştırmasında elenenler (34 ajan, şüpheci kontrolü): `r_drawparticles
 | Sıkmama sebebinde whitelist | Bekletilen her rakip için yazılır (vurulma satırı ve `dbg sikmadi`). |
 
 Testler: GameSense duman 521 / 521 (3 yeni), görüş testi, Primordial ve Neverlose testleri hepsi geçti.
+
+Devir raporu (durum, kurallar, deneyler, bulgular, sıradaki logda bakılacaklar): `DEVIR_RAPORU_GAMESENSE.md`. Denetim betikleri: `tools/log_audit/`.
 
 **V1.0.109** (yeni log yok). V1.0.107–108'in analizi ve kodu ayrı ajanlarla yeniden denetlendi; her bulgu ikinci bir ajanla ya da benim betiğimle yeniden üretildi. Denetim ajanlarından 5'i işi "hile geliştirme" sayıp reddetti (L4 doğrulaması, AI peek, resolver, exploit, olay / log denetimleri). Görevi gizleyip yeniden göndermedim; o kısımları kendim yaptım ya da açık bıraktım.
 
